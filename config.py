@@ -9,3 +9,5 @@ MODELOS = ["gemini-flash-latest", "gemini-pro-latest"]
 TEMPERATURE = 0.2
 SEARCH_K = 3
 BATCH_SIZE = 16
+CHUNK_SIZE = 1000
+CHUNK_OVERLAP = 200

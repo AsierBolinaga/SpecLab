@@ -40,9 +40,9 @@ La aplicación se abrirá en la dirección local que indique Streamlit (normalme
 
 ## Corpus técnico
 
-La carpeta `corpus/` contiene fichas Markdown sobre tecnologías y áreas de desarrollo. En la versión completa, SpecLab recuperará fragmentos pertinentes para fundamentar la propuesta técnica y mostrará las fuentes utilizadas. La recuperación no sustituye el criterio del equipo: si el corpus no aporta evidencia suficiente, la aplicación deberá señalarlo y dejar las decisiones pendientes explícitas.
+La carpeta `corpus/` contiene 46 fichas Markdown sobre tecnologías y áreas de desarrollo. Para preparar el índice local, ejecuta `python indexador.py` desde la carpeta del proyecto. El programa solicita la API key de Google de forma oculta en la terminal si no está definida en `GOOGLE_API_KEY`. La colección persistente se guarda en `chroma_db/`; cada reindexación se prepara y comprueba antes de sustituir la colección vigente.
 
-La fragmentación de los documentos se ajustará a los requisitos de la práctica; no se asumirá que cada archivo Markdown debe tratarse como una única unidad.
+Los documentos se cargan como Markdown, se fragmentan en bloques de hasta 1000 caracteres con 200 caracteres de solapamiento y cada fragmento conserva la ruta relativa de origen y su posición dentro del archivo. Estos tamaños son parámetros de implementación, no valores fijados por el enunciado de la práctica. La aplicación recuperará fragmentos pertinentes para fundamentar la propuesta técnica y mostrar sus fuentes; si el corpus no aporta evidencia suficiente, deberá señalarlo y dejar las decisiones pendientes explícitas.
 
 ## Estructura principal
 
