@@ -39,11 +39,11 @@ Streamlit indicará la dirección local de la aplicación (normalmente `http://l
 
 ## Corpus y recuperación técnica
 
-La carpeta `corpus/` contiene 46 fichas Markdown sobre tecnologías y áreas de desarrollo. Los documentos se dividen en fragmentos de hasta 1000 caracteres con 200 caracteres de solapamiento. Cada fragmento conserva la ruta de origen y su posición para poder mostrar las fuentes.
+La carpeta `corpus/` contiene 46 fichas Markdown sobre tecnologías y áreas de desarrollo. Se cargan como texto UTF-8 conservando su formato Markdown y se dividen en fragmentos de hasta 1000 caracteres con 200 caracteres de solapamiento. Cada fragmento conserva la ruta de origen y su posición para poder mostrar las fuentes.
 
 El indexador genera embeddings con `gemini-embedding-001` y los guarda en ChromaDB, en `chroma_db/`. Al crear una propuesta técnica, SpecLab recupera hasta K fragmentos (3 por defecto) relacionados con el PRD y las preferencias del usuario. La consulta al corpus ocurre al pedir el documento técnico, no en cada turno de conversación.
 
-En Streamlit Community Cloud, el índice se guarda en el almacenamiento local del despliegue. Si ese almacenamiento se recrea y el índice desaparece, se volverá a preparar automáticamente al generar el documento técnico. Si cambias el corpus, es necesario reconstruir el índice; la detección de cambios no es automática.
+En Streamlit Community Cloud, el índice se guarda en el almacenamiento local del despliegue. Si ese almacenamiento se recrea y el índice desaparece, se volverá a preparar automáticamente al generar el documento técnico. Si cambias el corpus o quieres actualizar un índice creado con el cargador Markdown anterior, es necesario reconstruirlo; la detección de cambios no es automática.
 
 ## Importar historias en Jira
 
@@ -66,7 +66,7 @@ Los campos personalizados deben existir y estar disponibles para el proyecto y e
 - **Google Gemini**: conversación, generación estructurada y embeddings.
 - **Pydantic**: validación de la estructura del PRD y la propuesta técnica.
 - **ChromaDB**: almacenamiento y búsqueda vectorial del corpus.
-- **Unstructured**: carga de los documentos Markdown.
+- **TextLoader de LangChain Community**: carga de los documentos Markdown en UTF-8.
 
 ## Estructura principal
 

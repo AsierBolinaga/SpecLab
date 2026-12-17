@@ -6,7 +6,7 @@ from threading import RLock
 
 import chromadb
 from langchain_chroma import Chroma
-from langchain_community.document_loaders import UnstructuredMarkdownLoader
+from langchain_community.document_loaders import TextLoader
 from langchain_core.documents import Document
 from langchain_google_genai import GoogleGenerativeAIEmbeddings
 from langchain_text_splitters import RecursiveCharacterTextSplitter
@@ -54,9 +54,9 @@ def cargar_y_fragmentar_corpus(
     documentos: list[Document] = []
     for archivo in archivos:
         ruta_relativa = archivo.relative_to(corpus_path).as_posix()
-        for documento in UnstructuredMarkdownLoader(
+        for documento in TextLoader(
             str(archivo),
-            mode="single",
+            encoding="utf-8",
         ).load():
             contenido = documento.page_content.strip()
             if contenido:

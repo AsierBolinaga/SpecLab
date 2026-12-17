@@ -33,6 +33,32 @@ class EmbeddingsQueFalla(Embeddings):
 
 
 class IndexadorRagTests(unittest.TestCase):
+    def test_carga_markdown_utf8_con_formato_y_procedencia(self) -> None:
+        with TemporaryDirectory() as directorio:
+            corpus = Path(directorio)
+            (corpus / "guías").mkdir()
+            contenido = "# Guía\n\n- **Autenticación** y [API](https://example.com)\n"
+            (corpus / "guías" / "seguridad.md").write_text(
+                contenido, encoding="utf-8"
+            )
+            (corpus / "vacío.md").write_text(" \n", encoding="utf-8")
+
+            fragmentos = indexador.cargar_y_fragmentar_corpus(corpus)
+
+            self.assertEqual(len(fragmentos), 1)
+            self.assertEqual(fragmentos[0].page_content, contenido.strip())
+            self.assertEqual(fragmentos[0].metadata["source"], "guías/seguridad.md")
+            self.assertEqual(fragmentos[0].metadata["chunk_index"], 0)
+
+    def test_error_explicito_si_markdown_no_es_utf8(self) -> None:
+        with TemporaryDirectory() as directorio:
+            corpus = Path(directorio)
+            (corpus / "invalido.md").write_bytes(b"\xff")
+
+            with self.assertRaises(RuntimeError) as error:
+                indexador.cargar_y_fragmentar_corpus(corpus)
+            self.assertIsInstance(error.exception.__cause__, UnicodeDecodeError)
+
     def test_indexa_fragmentos_y_recupera_documentos_con_fuente(self) -> None:
         embeddings = EmbeddingsDeterministas()
 
