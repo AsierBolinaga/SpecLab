@@ -1,14 +1,17 @@
 import streamlit as st
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
+from langchain_core.exceptions import OutputParserException
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_google_genai.chat_models import (
     ChatGoogleGenerativeAIError,
     GoogleAPIError,
     GoogleContextOverflowError,
 )
+from pydantic import ValidationError
 
-from cadenas import responder_conversacion
+from cadenas import generar_prd, responder_conversacion
 from config import MODELOS, SEARCH_K, TEMPERATURE
+from exportadores import prd_a_markdown
 
 st.set_page_config(page_title="SpecLab", page_icon="🧭", layout="wide")
 st.title("SpecLab")
@@ -109,19 +112,68 @@ else:
     st.sidebar.info("Introduce la API key para habilitar las funciones del modelo.")
 
 st.sidebar.divider()
-st.sidebar.button(
+hay_mensajes_usuario = any(
+    mensaje["rol"] == "user" for mensaje in st.session_state.mensajes
+)
+puede_generar_prd = (
+    llm is not None
+    and st.session_state.fase == "producto"
+    and hay_mensajes_usuario
+)
+generar_prd_pulsado = st.sidebar.button(
     "Generar PRD",
-    disabled=True,
-    help="Se habilitará cuando esté implementada la generación del PRD.",
+    disabled=not puede_generar_prd,
+    help="Disponible cuando haya una API key y mensajes en la fase de producto.",
 )
 st.sidebar.button(
     "Generar documento técnico",
     disabled=True,
     help="Se habilitará cuando estén implementados el RAG y la generación técnica.",
 )
+if generar_prd_pulsado and llm is not None:
+    st.session_state.error = None
+    st.session_state.mensaje_exito = None
+    historial = convertir_historial(st.session_state.mensajes)
+    try:
+        with st.spinner("Generando y validando el PRD..."):
+            nuevo_prd = generar_prd(historial, llm)
+            nuevo_prd_markdown = prd_a_markdown(nuevo_prd)
+    except (
+        ChatGoogleGenerativeAIError,
+        GoogleAPIError,
+        GoogleContextOverflowError,
+        OutputParserException,
+        ValidationError,
+    ) as error:
+        st.session_state.error = (
+            f"No se pudo generar y validar el PRD ({type(error).__name__}). "
+            "Se conserva la versión válida anterior, si existía."
+        )
+    else:
+        st.session_state.prd = nuevo_prd
+        st.session_state.prd_markdown = nuevo_prd_markdown
+        st.session_state.prd_pendiente = False
+        st.session_state.fase = "tecnico"
+        st.session_state.mensajes.append(
+            {
+                "rol": "assistant",
+                "contenido": (
+                    "El PRD está generado. Ahora podemos definir las preferencias "
+                    "técnicas para preparar la propuesta."
+                ),
+                "fase": "tecnico",
+            }
+        )
+        st.session_state.mensaje_exito = (
+            "PRD generado y validado. La conversación ha pasado a la fase técnica."
+        )
+    st.rerun()
+
 if st.sidebar.button("Vaciar sesión"):
     reiniciar_estado()
-st.sidebar.caption("La generación y exportación de documentos llegarán en fases posteriores.")
+st.sidebar.caption(
+    "La generación del documento técnico y las exportaciones llegarán en fases posteriores."
+)
 
 col_conversacion, col_documentos = st.columns([1.7, 1])
 
@@ -136,21 +188,26 @@ with col_conversacion:
 
     if st.session_state.error:
         st.error(st.session_state.error)
+    if st.session_state.mensaje_exito:
+        st.success(st.session_state.mensaje_exito)
 
     for mensaje in st.session_state.mensajes:
         with st.chat_message(mensaje["rol"]):
             st.markdown(mensaje["contenido"])
 
-    mensaje_nuevo = st.chat_input(
-        "Describe el producto que quieres crear...",
-        disabled=llm is None,
+    placeholder_chat = (
+        "Describe el producto que quieres crear..."
+        if st.session_state.fase == "producto"
+        else "Indica tus preferencias o restricciones técnicas..."
     )
+    mensaje_nuevo = st.chat_input(placeholder_chat, disabled=llm is None)
     if mensaje_nuevo is not None:
         mensaje = mensaje_nuevo.strip()
         if not mensaje:
             st.warning("Escribe un mensaje antes de enviarlo.")
         elif llm is not None:
             st.session_state.error = None
+            st.session_state.mensaje_exito = None
             historial = convertir_historial(st.session_state.mensajes)
             st.session_state.mensajes.append(
                 {
@@ -200,7 +257,7 @@ with col_documentos:
     if st.session_state.prd_markdown:
         st.markdown(st.session_state.prd_markdown)
     else:
-        st.info("El PRD aparecerá aquí cuando se implemente su generación.")
+        st.info("El PRD aparecerá aquí cuando lo generes desde la conversación.")
 
     st.divider()
     if st.session_state.documento_tecnico_markdown:

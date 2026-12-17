@@ -14,7 +14,7 @@ El objetivo es producir documentación para que una persona o un equipo implemen
 
 ## Estado actual
 
-La aplicación está en desarrollo por fases. La conversación ya está conectada con Gemini: SpecLab conserva el historial durante la sesión y utiliza una pregunta cada vez para aclarar el producto. La generación del PRD y del documento técnico, la recuperación del corpus y las descargas todavía están pendientes; por ello, los controles de generación aparecen deshabilitados.
+La aplicación está en desarrollo por fases. La conversación ya está conectada con Gemini y permite generar un PRD con salida estructurada, validarlo y mostrarlo en Markdown. Tras una generación correcta, el mismo hilo pasa a la definición técnica. La generación del documento técnico, la recuperación del corpus y las descargas todavía están pendientes; el control técnico permanece deshabilitado.
 
 ## Ejecutar localmente
 

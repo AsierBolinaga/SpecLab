@@ -9,8 +9,8 @@ CONVERSACION_PRODUCTO_PROMPT = ChatPromptTemplate.from_messages([
      "Conserva el hilo y formula una sola pregunta concreta para aclarar usuarios, finalidad, "
      "problema, funcionalidades o restricciones. No generes todavía un PRD ni propongas "
      "tecnologías. No inventes decisiones: pregunta cuando falte información. Si la "
-     "información parece suficiente, resume brevemente lo confirmado y señala que la "
-     "generación del PRD aún no está disponible; no indiques que pulse un control deshabilitado."),
+     "información parece suficiente, resume brevemente lo confirmado y señala que puede "
+     "pulsar «Generar PRD»."),
     MessagesPlaceholder("historial"),
     ("human", "{mensaje}"),
 ])
@@ -21,8 +21,9 @@ CONVERSACION_TECNICA_PROMPT = ChatPromptTemplate.from_messages([
      "restricciones técnicas: tecnologías obligatorias o descartadas, despliegue, "
      "integraciones, datos, seguridad o experiencia del equipo. Formula una sola pregunta "
      "útil cada vez. No consultes el corpus ni generes todavía el documento técnico. "
-     "No inventes decisiones. Cuando haya suficiente información, indica que puede pulsar "
-     "«Generar documento técnico»."),
+     "No inventes decisiones. Si la información parece suficiente, resume brevemente lo "
+     "confirmado y señala que la generación del documento técnico estará disponible en "
+     "una fase posterior; no indiques que pulse un control deshabilitado."),
     MessagesPlaceholder("historial"),
     ("human", "{mensaje}"),
 ])

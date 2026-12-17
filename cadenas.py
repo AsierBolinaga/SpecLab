@@ -1,7 +1,12 @@
 from langchain_core.messages import BaseMessage
 from langchain_google_genai import ChatGoogleGenerativeAI
 
-from prompts import CONVERSACION_PRODUCTO_PROMPT, CONVERSACION_TECNICA_PROMPT
+from esquemas import PRD
+from prompts import (
+    CONVERSACION_PRODUCTO_PROMPT,
+    CONVERSACION_TECNICA_PROMPT,
+    PRD_PROMPT,
+)
 
 
 def responder_conversacion(mensaje: str, historial: list[BaseMessage], fase: str,
@@ -13,8 +18,11 @@ def responder_conversacion(mensaje: str, historial: list[BaseMessage], fase: str
     return respuesta.text
 
 
-def generar_prd(historial: list, llm):
-    pass
+def generar_prd(historial: list[BaseMessage], llm: ChatGoogleGenerativeAI) -> PRD:
+    """Genera y valida el PRD estructurado a partir del hilo de producto."""
+    cadena = PRD_PROMPT | llm.with_structured_output(PRD)
+    resultado = cadena.invoke({"historial": historial})
+    return PRD.model_validate(resultado)
 
 
 def generar_documento_tecnico(prd_markdown: str, preferencias: str, contexto: str, llm):

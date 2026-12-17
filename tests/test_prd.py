@@ -1,0 +1,125 @@
+from pathlib import Path
+import unittest
+from unittest.mock import Mock, patch
+
+from langchain_core.messages import HumanMessage
+from langchain_core.runnables import RunnableLambda
+from pydantic import ValidationError
+from streamlit.testing.v1 import AppTest
+
+from cadenas import generar_prd
+from esquemas import PRD
+from exportadores import prd_a_markdown
+
+
+def crear_prd() -> PRD:
+    return PRD(
+        introduccion="Aplicación para compartir apuntes entre estudiantes.",
+        objetivos=["Compartir apuntes de forma organizada."],
+        casos_uso=[
+            PRD.CasoUso(
+                identificador="CU-01",
+                nombre="Compartir apuntes",
+                actor="Estudiante",
+                descripcion="El estudiante comparte apuntes con su grupo.",
+            )
+        ],
+        historias_usuario=[
+            PRD.HistoriaUsuario(
+                identificador="HU-01",
+                titulo="Publicar apuntes",
+                caso_uso_asociado="CU-01",
+                enunciado="Como estudiante, quiero publicar apuntes para compartirlos.",
+                criterios_aceptacion=["El archivo queda visible para el grupo."],
+            )
+        ],
+    )
+
+
+class PRDTests(unittest.TestCase):
+    def test_generar_prd_usa_salida_estructurada_pydantic(self) -> None:
+        esperado = crear_prd()
+        modelo = Mock()
+
+        def devolver_prd(entrada):
+            self.assertIsNotNone(entrada)
+            return esperado
+
+        modelo.with_structured_output.return_value = RunnableLambda(
+            devolver_prd
+        )
+
+        resultado = generar_prd([HumanMessage(content="Idea del producto")], modelo)
+
+        self.assertEqual(resultado, esperado)
+        modelo.with_structured_output.assert_called_once_with(PRD)
+
+    def test_exporta_los_bloques_y_criterios_a_markdown(self) -> None:
+        markdown = prd_a_markdown(crear_prd())
+
+        self.assertIn("# PRD\n", markdown)
+        self.assertIn("## Objetivos", markdown)
+        self.assertIn("## Casos de uso", markdown)
+        self.assertIn("### CU-01: Compartir apuntes", markdown)
+        self.assertIn("## Historias de usuario", markdown)
+        self.assertIn("### HU-01: Publicar apuntes", markdown)
+        self.assertIn("- El archivo queda visible para el grupo.", markdown)
+        self.assertTrue(markdown.endswith("\n"))
+
+    def test_fallo_de_validacion_conserva_hilo_y_no_avanza_de_fase(self) -> None:
+        with self.assertRaises(ValidationError) as contexto:
+            PRD.model_validate({})
+
+        modelo_prd = crear_prd()
+        generar_simulado = Mock(
+            side_effect=[contexto.exception, modelo_prd]
+        )
+        ruta_app = Path(__file__).resolve().parents[1] / "app.py"
+
+        with patch("cadenas.generar_prd", generar_simulado):
+            app = AppTest.from_file(str(ruta_app), default_timeout=120).run()
+            app.session_state["api_key"] = "test-key-not-real"
+            prd_anterior = crear_prd()
+            app.session_state["prd"] = prd_anterior
+            app.session_state["prd_markdown"] = "# PRD anterior\n"
+            app.session_state["prd_pendiente"] = True
+            app.session_state["mensajes"].append(
+                {
+                    "rol": "user",
+                    "contenido": "Quiero compartir apuntes.",
+                    "fase": "producto",
+                }
+            )
+            app.run(timeout=120)
+
+            boton = next(button for button in app.button if button.label == "Generar PRD")
+            boton.click().run(timeout=120)
+            self.assertFalse(app.exception, app.exception)
+            self.assertEqual(app.session_state["prd"], prd_anterior)
+            self.assertEqual(
+                app.session_state["prd_markdown"],
+                "# PRD anterior\n",
+            )
+            self.assertTrue(app.session_state["prd_pendiente"])
+            self.assertEqual(app.session_state["fase"], "producto")
+            self.assertIn("ValidationError", app.session_state["error"])
+            self.assertEqual(
+                app.session_state["mensajes"][-1]["contenido"],
+                "Quiero compartir apuntes.",
+            )
+
+            boton = next(button for button in app.button if button.label == "Generar PRD")
+            boton.click().run(timeout=120)
+            self.assertFalse(app.exception, app.exception)
+            self.assertEqual(app.session_state["prd"], modelo_prd)
+            self.assertIn("### HU-01: Publicar apuntes", app.session_state["prd_markdown"])
+            self.assertEqual(app.session_state["fase"], "tecnico")
+            self.assertEqual(
+                app.session_state["mensajes"][-1]["fase"],
+                "tecnico",
+            )
+            self.assertTrue(app.button[0].disabled)
+
+
+if __name__ == "__main__":
+    unittest.main()
