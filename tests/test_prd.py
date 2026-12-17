@@ -62,11 +62,29 @@ class PRDTests(unittest.TestCase):
         self.assertIn("# PRD\n", markdown)
         self.assertIn("## Objetivos", markdown)
         self.assertIn("## Casos de uso", markdown)
-        self.assertIn("### CU-01: Compartir apuntes", markdown)
+        self.assertIn("| Identificador | Nombre | Actor | Descripción |", markdown)
+        self.assertIn(
+            "| CU-01 | Compartir apuntes | Estudiante | "
+            "El estudiante comparte apuntes con su grupo. |",
+            markdown,
+        )
         self.assertIn("## Historias de usuario", markdown)
         self.assertIn("### HU-01: Publicar apuntes", markdown)
         self.assertIn("- El archivo queda visible para el grupo.", markdown)
         self.assertTrue(markdown.endswith("\n"))
+
+    def test_tabla_de_casos_escapa_separadores_y_saltos(self) -> None:
+        prd = crear_prd()
+        prd.casos_uso[0].nombre = "Compartir | editar"
+        prd.casos_uso[0].descripcion = "Primera línea\nSegunda línea"
+
+        markdown = prd_a_markdown(prd)
+
+        self.assertIn(
+            r"| CU-01 | Compartir \| editar | Estudiante | "
+            "Primera línea<br>Segunda línea |",
+            markdown,
+        )
 
     def test_exporta_historias_a_csv_escapando_comillas_y_saltos_de_linea(self) -> None:
         prd = crear_prd()
@@ -82,7 +100,7 @@ class PRDTests(unittest.TestCase):
             filas[0],
             [
                 "Identificador",
-                "Título",
+                "Summary",
                 "Caso de uso asociado",
                 "Enunciado",
                 "Criterios de aceptación",
@@ -177,6 +195,59 @@ class PRDTests(unittest.TestCase):
                 "tecnico",
             )
             self.assertTrue(app.button[0].disabled)
+
+    def test_editar_prd_conserva_ultima_version_y_marca_documento_pendiente(self) -> None:
+        prd_anterior = crear_prd()
+        prd_nuevo = crear_prd()
+        prd_nuevo.introduccion = "Producto corregido."
+        with self.assertRaises(ValidationError) as contexto:
+            PRD.model_validate({})
+        generar = Mock(side_effect=[contexto.exception, prd_nuevo])
+        ruta_app = Path(__file__).resolve().parents[1] / "app.py"
+
+        with (
+            patch("cadenas.generar_prd", generar),
+            patch("cadenas.responder_conversacion", return_value="Cambio anotado."),
+        ):
+            app = AppTest.from_file(str(ruta_app), default_timeout=120).run()
+            app.session_state["api_key"] = "test-key-not-real"
+            app.session_state["fase"] = "tecnico"
+            app.session_state["prd"] = prd_anterior
+            app.session_state["prd_markdown"] = "# PRD anterior\n"
+            app.session_state["historias_csv"] = "CSV anterior"
+            app.session_state["documento_tecnico"] = "documento anterior"
+            app.session_state["documento_tecnico_markdown"] = "# Técnico anterior\n"
+            app.session_state["preferencias_tecnicas"] = ["Preferencia técnica"]
+            app.session_state["mensajes"].extend(
+                [
+                    {"rol": "user", "contenido": "Idea inicial", "fase": "producto"},
+                    {"rol": "user", "contenido": "Solo técnico", "fase": "tecnico"},
+                ]
+            )
+            app.run(timeout=120)
+            next(b for b in app.button if b.label == "Modificar PRD").click().run(timeout=120)
+            self.assertEqual(app.session_state["fase"], "producto")
+            app.chat_input[0].set_value("Cambiar el producto.").run(timeout=120)
+
+            self.assertTrue(app.session_state["prd_pendiente"])
+            self.assertTrue(app.session_state["documento_tecnico_pendiente"])
+            self.assertEqual(app.session_state["historias_csv"], "CSV anterior")
+            next(b for b in app.button if b.label == "Generar PRD").click().run(timeout=120)
+            self.assertEqual(app.session_state["prd"], prd_anterior)
+            self.assertEqual(app.session_state["historias_csv"], "CSV anterior")
+            self.assertEqual(app.session_state["documento_tecnico_markdown"], "# Técnico anterior\n")
+            self.assertTrue(app.session_state["prd_pendiente"])
+
+            next(b for b in app.button if b.label == "Generar PRD").click().run(timeout=120)
+            self.assertFalse(app.exception, app.exception)
+            self.assertEqual(app.session_state["prd"], prd_nuevo)
+            self.assertFalse(app.session_state["prd_pendiente"])
+            self.assertIsNone(app.session_state["historias_csv"])
+            self.assertTrue(app.session_state["documento_tecnico_pendiente"])
+            self.assertEqual(app.session_state["preferencias_tecnicas"], ["Preferencia técnica"])
+            contenidos = [mensaje.content for mensaje in generar.call_args.args[0]]
+            self.assertIn("Cambiar el producto.", contenidos)
+            self.assertNotIn("Solo técnico", contenidos)
 
 
 if __name__ == "__main__":

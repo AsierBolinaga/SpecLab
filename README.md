@@ -17,9 +17,10 @@ La aplicación está disponible en [ab-speclab.streamlit.app](https://ab-speclab
 1. Introduce una API key de Google en la barra lateral y selecciona el modelo.
 2. Describe el producto en el chat y continúa la conversación para concretar sus requisitos.
 3. Pulsa **Generar PRD** cuando esté disponible.
-4. Añade las preferencias técnicas en la conversación.
-5. Pulsa **Generar documento técnico**. Si falta el índice, se preparará automáticamente: la creación de embeddings puede tardar y consumir cuota de Google. Revisa las fuentes y descarga los documentos desde el panel de resultados.
-6. Para exportar las historias, pulsa **Generar CSV de historias** y después descarga el archivo desde el panel de resultados.
+4. Si necesitas corregirlo, pulsa **Modificar PRD**, explica el cambio en el chat y vuelve a generar el PRD. La versión anterior permanece disponible hasta que se genere otra válida.
+5. Añade las preferencias técnicas en la conversación.
+6. Pulsa **Generar documento técnico**. Si falta el índice, se preparará automáticamente: la creación de embeddings puede tardar y consumir cuota de Google. Revisa las fuentes y descarga los documentos desde el panel de resultados.
+7. Para exportar las historias, pulsa **Generar CSV de historias** y después descarga el archivo desde el panel de resultados.
 
 La API key se usa para las llamadas a Gemini y a su modelo de embeddings. No la incluyas en el código, en la documentación ni en Git.
 
@@ -43,6 +44,20 @@ La carpeta `corpus/` contiene 46 fichas Markdown sobre tecnologías y áreas de 
 El indexador genera embeddings con `gemini-embedding-001` y los guarda en ChromaDB, en `chroma_db/`. Al crear una propuesta técnica, SpecLab recupera hasta K fragmentos (3 por defecto) relacionados con el PRD y las preferencias del usuario. La consulta al corpus ocurre al pedir el documento técnico, no en cada turno de conversación.
 
 En Streamlit Community Cloud, el índice se guarda en el almacenamiento local del despliegue. Si ese almacenamiento se recrea y el índice desaparece, se volverá a preparar automáticamente al generar el documento técnico. Si cambias el corpus, es necesario reconstruir el índice; la detección de cambios no es automática.
+
+## Importar historias en Jira
+
+El CSV usa UTF-8 y conserva una fila por historia. En el importador CSV de Jira, selecciona el proyecto y asigna las columnas:
+
+| Columna CSV | Campo de Jira |
+|---|---|
+| `Summary` | Resumen / Summary |
+| `Enunciado` | Descripción / Description |
+| `Identificador` | Campo de texto personalizado para el identificador de SpecLab |
+| `Caso de uso asociado` | Campo de texto personalizado para el caso de uso |
+| `Criterios de aceptación` | Campo de texto multilínea para los criterios |
+
+Los campos personalizados deben existir y estar disponibles para el proyecto y el tipo de incidencia seleccionado; sus nombres pueden variar. Los identificadores `HU-01` y `CU-01` son referencias del PRD, **no** claves de incidencia de Jira. Selecciona el tipo «Historia» si está disponible y revisa la vista previa antes de importar. La configuración y los permisos dependen del proyecto; consulta la [guía de importación CSV de Jira](https://support.atlassian.com/jira-software-cloud/docs/create-issues-using-the-csv-importer/).
 
 ## Tecnologías
 

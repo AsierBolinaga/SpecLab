@@ -1,3 +1,7 @@
+import logging
+from pathlib import Path
+import traceback
+
 import streamlit as st
 import chromadb.errors
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
@@ -28,6 +32,8 @@ from rag import (
     formatear_contexto_recuperado,
     recuperar_documentos,
 )
+
+logger = logging.getLogger("speclab")
 
 st.set_page_config(page_title="SpecLab", page_icon="🧭", layout="wide")
 st.title("SpecLab")
@@ -142,6 +148,20 @@ generar_prd_pulsado = st.sidebar.button(
     help="Disponible cuando haya una API key y mensajes en la fase de producto.",
     use_container_width=True,
 )
+modificar_prd_pulsado = st.sidebar.button(
+    "Modificar PRD",
+    disabled=st.session_state.prd is None or st.session_state.fase != "tecnico",
+    help="Vuelve a la conversación de producto para indicar correcciones.",
+    use_container_width=True,
+)
+if modificar_prd_pulsado:
+    st.session_state.fase = "producto"
+    st.session_state.error = None
+    st.session_state.mensaje_exito = (
+        "Indica los cambios en el chat y vuelve a generar el PRD."
+    )
+    st.rerun()
+
 hay_preferencias_tecnicas = bool(st.session_state.preferencias_tecnicas)
 puede_generar_documento_tecnico = (
     llm is not None
@@ -172,7 +192,12 @@ if generar_csv_pulsado:
 if generar_prd_pulsado and llm is not None:
     st.session_state.error = None
     st.session_state.mensaje_exito = None
-    historial = convertir_historial(st.session_state.mensajes)
+    historial = convertir_historial(
+        [
+            mensaje for mensaje in st.session_state.mensajes
+            if mensaje["fase"] == "producto"
+        ]
+    )
     try:
         with st.spinner("Generando y validando el PRD..."):
             nuevo_prd = generar_prd(historial, llm)
@@ -194,6 +219,8 @@ if generar_prd_pulsado and llm is not None:
         st.session_state.historias_csv = None
         st.session_state.prd_pendiente = False
         st.session_state.fase = "tecnico"
+        if st.session_state.documento_tecnico is not None:
+            st.session_state.documento_tecnico_pendiente = True
         st.session_state.mensajes.append(
             {
                 "rol": "assistant",
@@ -220,12 +247,14 @@ if generar_documento_tecnico_pulsado and llm is not None:
         f"- {preferencia}"
         for preferencia in st.session_state.preferencias_tecnicas
     )
+    etapa = "preparación del índice"
     try:
         with st.spinner(
             "Comprobando el índice técnico; si falta, se preparará con Google "
             "y puede consumir cuota..."
         ):
             asegurar_indice(api_key.strip())
+        etapa = "recuperación del corpus"
         with st.spinner("Recuperando fuentes y generando el documento técnico..."):
             documentos_recuperados = recuperar_documentos(
                 consulta,
@@ -239,6 +268,7 @@ if generar_documento_tecnico_pulsado and llm is not None:
                     for documento in documentos_recuperados
                 }
             )
+            etapa = "generación y validación del documento"
             nuevo_documento_tecnico = generar_documento_tecnico(
                 st.session_state.prd_markdown,
                 preferencias,
@@ -261,6 +291,16 @@ if generar_documento_tecnico_pulsado and llm is not None:
         ValidationError,
         ValueError,
     ) as error:
+        traza = " > ".join(
+            f"{Path(marco.filename).name}:{marco.lineno}:{marco.name}"
+            for marco in traceback.extract_tb(error.__traceback__)
+        )
+        logger.error(
+            "Error en %s (%s). Traza sin datos: %s",
+            etapa,
+            type(error).__name__,
+            traza,
+        )
         if isinstance(error, ValidationError):
             detalle_error = (
                 "La salida generada no cumple el esquema del documento técnico "
@@ -279,7 +319,7 @@ if generar_documento_tecnico_pulsado and llm is not None:
                 "Comprueba la API key, la cuota y la disponibilidad del índice."
             )
         st.session_state.error = (
-            "No se pudo generar y validar el documento técnico. "
+            f"No se pudo completar la {etapa}. "
             f"{detalle_error} Se conserva la última versión válida, si existía."
         )
     else:
@@ -326,7 +366,7 @@ with col_conversacion:
             st.markdown(mensaje["contenido"])
 
     placeholder_chat = (
-        "Describe el producto que quieres crear..."
+        "Describe el producto que quieres crear o responde a la pregunta..."
         if st.session_state.fase == "producto"
         else "Indica tus preferencias o restricciones técnicas..."
     )
@@ -342,7 +382,17 @@ with col_conversacion:
                 st.session_state.preferencias_tecnicas.append(mensaje)
                 if st.session_state.documento_tecnico is not None:
                     st.session_state.documento_tecnico_pendiente = True
-            historial = convertir_historial(st.session_state.mensajes)
+            elif st.session_state.prd is not None:
+                st.session_state.prd_pendiente = True
+                if st.session_state.documento_tecnico is not None:
+                    st.session_state.documento_tecnico_pendiente = True
+            mensajes_historial = st.session_state.mensajes
+            if st.session_state.fase == "producto":
+                mensajes_historial = [
+                    entrada for entrada in mensajes_historial
+                    if entrada["fase"] == "producto"
+                ]
+            historial = convertir_historial(mensajes_historial)
             st.session_state.mensajes.append(
                 {
                     "rol": "user",
@@ -389,6 +439,11 @@ with col_conversacion:
 with col_documentos:
     st.subheader("Archivos generados")
     if st.session_state.prd_markdown:
+        if st.session_state.prd_pendiente:
+            st.warning(
+                "Hay cambios de producto pendientes. Se muestra la última "
+                "versión válida del PRD; vuelve a generarlo."
+            )
         st.markdown(st.session_state.prd_markdown)
         st.download_button(
             "Descargar PRD (.md)",
@@ -412,8 +467,9 @@ with col_documentos:
     if st.session_state.documento_tecnico_markdown:
         if st.session_state.documento_tecnico_pendiente:
             st.warning(
-                "Hay nuevas preferencias técnicas. Este documento es la última "
-                "versión válida y debe regenerarse."
+                "Hay cambios pendientes. Este documento es la última "
+                "versión válida y debe regenerarse si cambia el PRD o las "
+                "preferencias técnicas."
             )
         st.markdown(st.session_state.documento_tecnico_markdown)
         st.download_button(

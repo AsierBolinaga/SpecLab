@@ -6,6 +6,10 @@ from io import StringIO
 from esquemas import DocumentoTecnico, PRD
 
 
+def _celda_tabla(valor: str) -> str:
+    return valor.replace("|", r"\|").replace("\r\n", "\n").replace("\n", "<br>")
+
+
 def prd_a_markdown(prd: PRD) -> str:
     """Convierte un PRD validado a Markdown sin volver a llamar al modelo."""
     lineas = [
@@ -19,21 +23,26 @@ def prd_a_markdown(prd: PRD) -> str:
         "",
     ]
     lineas.extend(f"- {objetivo}" for objetivo in prd.objetivos)
-    lineas.extend(["", "## Casos de uso", ""])
+    lineas.extend(
+        [
+            "",
+            "## Casos de uso",
+            "",
+            "| Identificador | Nombre | Actor | Descripción |",
+            "|---|---|---|---|",
+        ]
+    )
 
     for caso in prd.casos_uso:
-        lineas.extend(
-            [
-                f"### {caso.identificador}: {caso.nombre}",
-                "",
-                f"**Actor:** {caso.actor}",
-                "",
-                caso.descripcion,
-                "",
-            ]
+        celdas = (
+            caso.identificador,
+            caso.nombre,
+            caso.actor,
+            caso.descripcion,
         )
+        lineas.append("| " + " | ".join(_celda_tabla(celda) for celda in celdas) + " |")
 
-    lineas.extend(["## Historias de usuario", ""])
+    lineas.extend(["", "## Historias de usuario", ""])
     for historia in prd.historias_usuario:
         lineas.extend(
             [
@@ -112,7 +121,7 @@ def historias_a_csv(prd: PRD) -> str:
     escritor.writerow(
         [
             "Identificador",
-            "Título",
+            "Summary",
             "Caso de uso asociado",
             "Enunciado",
             "Criterios de aceptación",

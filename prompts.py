@@ -31,7 +31,9 @@ PRD_PROMPT = ChatPromptTemplate.from_messages([
     ("system", "Genera un PRD breve y coherente a partir de la conversación. Devuelve únicamente "
      "datos que cumplan el esquema indicado. Usa exactamente los cuatro bloques previstos: "
      "introducción, objetivos, casos de uso e historias de usuario. No inventes requisitos: "
-     "las incertidumbres deben ser prudentes. Genera identificadores consecutivos CU-01, "
+     "no añadas como obligatorios límites o condiciones no confirmadas por el usuario; "
+     "cuando haya correcciones, prevalece la decisión más reciente. Indica en la introducción "
+     "los aspectos relevantes no definidos. Genera identificadores consecutivos CU-01, "
      "CU-02 y HU-01, HU-02. Cada historia debe seguir la fórmula «Como ..., quiero ..., "
      "para ...» y tener criterios de aceptación verificables."),
     MessagesPlaceholder("historial"),

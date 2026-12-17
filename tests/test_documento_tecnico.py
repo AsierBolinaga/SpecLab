@@ -140,7 +140,7 @@ class DocumentoTecnicoTests(unittest.TestCase):
             patch("cadenas.generar_documento_tecnico", generar),
             patch(
                 "indexador.asegurar_indice",
-                side_effect=[RuntimeError("fallo simulado"), False, False],
+                side_effect=[RuntimeError("test-key-not-real"), False, False],
             ) as asegurar,
         ):
             app = AppTest.from_file(str(ruta_app), default_timeout=120).run()
@@ -169,9 +169,13 @@ class DocumentoTecnicoTests(unittest.TestCase):
                 if elemento.label == "Generar documento técnico"
             )
             self.assertFalse(boton.disabled)
-            boton.click().run(timeout=120)
+            with self.assertLogs("speclab", level="ERROR") as registro:
+                boton.click().run(timeout=120)
             self.assertFalse(app.exception, app.exception)
             self.assertIn("RuntimeError", app.session_state["error"])
+            self.assertIn("preparación del índice", app.session_state["error"])
+            self.assertNotIn("test-key-not-real", app.session_state["error"])
+            self.assertNotIn("test-key-not-real", "\n".join(registro.output))
             self.assertEqual(app.session_state["documento_tecnico"], documento_anterior)
             recuperar.assert_not_called()
 
