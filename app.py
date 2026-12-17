@@ -1,7 +1,9 @@
 import streamlit as st
+import chromadb.errors
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from langchain_core.exceptions import OutputParserException
 from langchain_google_genai import ChatGoogleGenerativeAI
+from langchain_google_genai._common import GoogleGenerativeAIError
 from langchain_google_genai.chat_models import (
     ChatGoogleGenerativeAIError,
     GoogleAPIError,
@@ -9,9 +11,18 @@ from langchain_google_genai.chat_models import (
 )
 from pydantic import ValidationError
 
-from cadenas import generar_prd, responder_conversacion
+from cadenas import (
+    generar_documento_tecnico,
+    generar_prd,
+    responder_conversacion,
+)
 from config import MODELOS, SEARCH_K, TEMPERATURE
-from exportadores import prd_a_markdown
+from exportadores import documento_tecnico_a_markdown, prd_a_markdown
+from rag import (
+    construir_consulta_tecnica,
+    formatear_contexto_recuperado,
+    recuperar_documentos,
+)
 
 st.set_page_config(page_title="SpecLab", page_icon="🧭", layout="wide")
 st.title("SpecLab")
@@ -125,10 +136,17 @@ generar_prd_pulsado = st.sidebar.button(
     disabled=not puede_generar_prd,
     help="Disponible cuando haya una API key y mensajes en la fase de producto.",
 )
-st.sidebar.button(
+hay_preferencias_tecnicas = bool(st.session_state.preferencias_tecnicas)
+puede_generar_documento_tecnico = (
+    llm is not None
+    and st.session_state.fase == "tecnico"
+    and st.session_state.prd is not None
+    and hay_preferencias_tecnicas
+)
+generar_documento_tecnico_pulsado = st.sidebar.button(
     "Generar documento técnico",
-    disabled=True,
-    help="Se habilitará cuando estén implementados el RAG y la generación técnica.",
+    disabled=not puede_generar_documento_tecnico,
+    help="Disponible tras generar el PRD y aportar preferencias técnicas.",
 )
 if generar_prd_pulsado and llm is not None:
     st.session_state.error = None
@@ -169,10 +187,98 @@ if generar_prd_pulsado and llm is not None:
         )
     st.rerun()
 
+if generar_documento_tecnico_pulsado and llm is not None:
+    st.session_state.error = None
+    st.session_state.mensaje_exito = None
+    consulta = construir_consulta_tecnica(
+        st.session_state.prd,
+        st.session_state.preferencias_tecnicas,
+    )
+    preferencias = "\n".join(
+        f"- {preferencia}"
+        for preferencia in st.session_state.preferencias_tecnicas
+    )
+    try:
+        with st.spinner("Recuperando fuentes y generando el documento técnico..."):
+            documentos_recuperados = recuperar_documentos(
+                consulta,
+                api_key,
+                int(k),
+            )
+            contexto = formatear_contexto_recuperado(documentos_recuperados)
+            fuentes_disponibles = sorted(
+                {
+                    documento.metadata["source"]
+                    for documento in documentos_recuperados
+                }
+            )
+            nuevo_documento_tecnico = generar_documento_tecnico(
+                st.session_state.prd_markdown,
+                preferencias,
+                contexto,
+                fuentes_disponibles,
+                llm,
+            )
+            nuevo_documento_tecnico_markdown = documento_tecnico_a_markdown(
+                nuevo_documento_tecnico
+            )
+    except (
+        ChatGoogleGenerativeAIError,
+        GoogleAPIError,
+        GoogleContextOverflowError,
+        GoogleGenerativeAIError,
+        chromadb.errors.ChromaError,
+        FileNotFoundError,
+        OutputParserException,
+        ValidationError,
+        ValueError,
+    ) as error:
+        if isinstance(error, FileNotFoundError):
+            detalle_error = str(error)
+        elif isinstance(error, ValidationError):
+            detalle_error = (
+                "La salida generada no cumple el esquema del documento técnico "
+                "(ValidationError)."
+            )
+        elif isinstance(error, OutputParserException):
+            detalle_error = (
+                "El modelo no devolvió una salida estructurada válida "
+                "(OutputParserException)."
+            )
+        elif isinstance(error, ValueError):
+            detalle_error = str(error)
+        else:
+            detalle_error = (
+                f"Error de proveedor o almacenamiento ({type(error).__name__}). "
+                "Comprueba la API key, la cuota y la disponibilidad del índice."
+            )
+        st.session_state.error = (
+            "No se pudo generar y validar el documento técnico. "
+            f"{detalle_error} Se conserva la última versión válida, si existía."
+        )
+    else:
+        st.session_state.documento_tecnico = nuevo_documento_tecnico
+        st.session_state.documento_tecnico_markdown = (
+            nuevo_documento_tecnico_markdown
+        )
+        st.session_state.fuentes_recuperadas = [
+            {
+                "source": documento.metadata["source"],
+                "chunk_index": documento.metadata["chunk_index"],
+                "contenido": documento.page_content,
+            }
+            for documento in documentos_recuperados
+        ]
+        st.session_state.documento_tecnico_pendiente = False
+        st.session_state.mensaje_exito = (
+            "Documento técnico generado y validado con las fuentes recuperadas."
+        )
+    st.rerun()
+
 if st.sidebar.button("Vaciar sesión"):
     reiniciar_estado()
 st.sidebar.caption(
-    "La generación del documento técnico y las exportaciones llegarán en fases posteriores."
+    "Las descargas de documentos llegarán en una fase posterior."
 )
 
 col_conversacion, col_documentos = st.columns([1.7, 1])
@@ -208,6 +314,10 @@ with col_conversacion:
         elif llm is not None:
             st.session_state.error = None
             st.session_state.mensaje_exito = None
+            if st.session_state.fase == "tecnico":
+                st.session_state.preferencias_tecnicas.append(mensaje)
+                if st.session_state.documento_tecnico is not None:
+                    st.session_state.documento_tecnico_pendiente = True
             historial = convertir_historial(st.session_state.mensajes)
             st.session_state.mensajes.append(
                 {
@@ -261,6 +371,11 @@ with col_documentos:
 
     st.divider()
     if st.session_state.documento_tecnico_markdown:
+        if st.session_state.documento_tecnico_pendiente:
+            st.warning(
+                "Hay nuevas preferencias técnicas. Este documento es la última "
+                "versión válida y debe regenerarse."
+            )
         st.markdown(st.session_state.documento_tecnico_markdown)
     else:
         st.info(
@@ -270,6 +385,10 @@ with col_documentos:
 
     st.subheader("Fuentes recuperadas")
     if st.session_state.fuentes_recuperadas:
-        st.write(st.session_state.fuentes_recuperadas)
+        for fuente in st.session_state.fuentes_recuperadas:
+            with st.expander(
+                f"{fuente['source']} · fragmento {fuente['chunk_index']}"
+            ):
+                st.markdown(fuente["contenido"])
     else:
         st.caption("Las fuentes del corpus aparecerán al implementar el RAG.")

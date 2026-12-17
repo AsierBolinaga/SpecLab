@@ -1,6 +1,6 @@
 """Exportaciones deterministas desde datos validados: no requieren un LLM."""
 
-from esquemas import PRD
+from esquemas import DocumentoTecnico, PRD
 
 
 def prd_a_markdown(prd: PRD) -> str:
@@ -52,8 +52,54 @@ def prd_a_markdown(prd: PRD) -> str:
     return "\n".join(lineas).rstrip() + "\n"
 
 
-def documento_tecnico_a_markdown(documento) -> str:
-    pass
+def documento_tecnico_a_markdown(documento: DocumentoTecnico) -> str:
+    """Convierte una propuesta técnica validada a Markdown."""
+    lineas = [
+        "# Documento técnico",
+        "",
+        "## Contexto y restricciones",
+        "",
+        documento.contexto_restricciones,
+        "",
+        "## Tecnologías seleccionadas",
+        "",
+    ]
+    for tecnologia in documento.tecnologias:
+        lineas.extend(
+            [
+                f"### {tecnologia.nombre}",
+                "",
+                f"**Función:** {tecnologia.funcion}",
+                "",
+                f"**Estado:** {tecnologia.estado}",
+                "",
+                f"**Justificación:** {tecnologia.justificacion}",
+                "",
+            ]
+        )
+
+    lineas.extend(
+        [
+            "## Organización e integración",
+            "",
+            documento.organizacion_integracion,
+            "",
+            "## Reglas de desarrollo",
+            "",
+        ]
+    )
+    lineas.extend(f"- {regla}" for regla in documento.reglas_desarrollo)
+    lineas.extend(["", "## Fuentes técnicas", ""])
+    for fuente in documento.fuentes:
+        lineas.extend(
+            [
+                f"- **{fuente.fuente}:** {fuente.uso}",
+            ]
+        )
+
+    lineas.extend(["", "## Decisiones pendientes", ""])
+    lineas.extend(f"- {decision}" for decision in documento.decisiones_pendientes)
+    return "\n".join(lineas).rstrip() + "\n"
 
 
 def historias_a_csv(prd) -> str:

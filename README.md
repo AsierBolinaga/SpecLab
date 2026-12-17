@@ -14,7 +14,7 @@ El objetivo es producir documentación para que una persona o un equipo implemen
 
 ## Estado actual
 
-La aplicación está en desarrollo por fases. La conversación ya está conectada con Gemini y permite generar un PRD con salida estructurada, validarlo y mostrarlo en Markdown. Tras una generación correcta, el mismo hilo pasa a la definición técnica. La generación del documento técnico, la recuperación del corpus y las descargas todavía están pendientes; el control técnico permanece deshabilitado.
+La aplicación está en desarrollo por fases. La conversación ya está conectada con Gemini; permite generar y validar un PRD estructurado y, después, recoger preferencias técnicas en el mismo hilo. Al solicitar el documento técnico, recupera fragmentos del corpus, genera una propuesta estructurada y muestra las fuentes utilizadas. Las descargas de documentos todavía están pendientes.
 
 ## Ejecutar localmente
 
@@ -42,7 +42,7 @@ La aplicación se abrirá en la dirección local que indique Streamlit (normalme
 
 La carpeta `corpus/` contiene 46 fichas Markdown sobre tecnologías y áreas de desarrollo. Para preparar el índice local, ejecuta `python indexador.py` desde la carpeta del proyecto. El programa solicita la API key de Google de forma oculta en la terminal si no está definida en `GOOGLE_API_KEY`. La colección persistente se guarda en `chroma_db/`; cada reindexación se prepara y comprueba antes de sustituir la colección vigente.
 
-Los documentos se cargan como Markdown, se fragmentan en bloques de hasta 1000 caracteres con 200 caracteres de solapamiento y cada fragmento conserva la ruta relativa de origen y su posición dentro del archivo. Estos tamaños son parámetros de implementación, no valores fijados por el enunciado de la práctica. La aplicación recuperará fragmentos pertinentes para fundamentar la propuesta técnica y mostrar sus fuentes; si el corpus no aporta evidencia suficiente, deberá señalarlo y dejar las decisiones pendientes explícitas.
+Los documentos se cargan como Markdown, se fragmentan en bloques de hasta 1000 caracteres con 200 caracteres de solapamiento y cada fragmento conserva la ruta relativa de origen y su posición dentro del archivo. Estos tamaños son parámetros de implementación, no valores fijados por el enunciado de la práctica. La consulta del corpus se hace al generar el documento técnico, no en cada turno de conversación. Las fuentes recuperadas fundamentan la propuesta; si el corpus no aporta evidencia suficiente, las decisiones pendientes deben quedar explícitas.
 
 ## Estructura principal
 

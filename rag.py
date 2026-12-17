@@ -6,6 +6,40 @@ from langchain_core.documents import Document
 from langchain_google_genai import GoogleGenerativeAIEmbeddings
 
 from config import CHROMA_DB_PATH, COLLECTION_NAME, EMBEDDING_MODEL
+from esquemas import PRD
+
+
+def construir_consulta_tecnica(prd: PRD, preferencias: list[str]) -> str:
+    """Construye la consulta semántica con el producto y las preferencias técnicas."""
+    secciones = [
+        "Tecnologías, arquitectura, datos, despliegue, seguridad e integración "
+        "adecuados para este producto.",
+        prd.introduccion,
+    ]
+    if prd.objetivos:
+        secciones.append("Objetivos: " + "; ".join(prd.objetivos))
+    if preferencias:
+        secciones.append("Preferencias técnicas: " + "; ".join(preferencias))
+    return "\n".join(secciones)
+
+
+def formatear_contexto_recuperado(documentos: list[Document]) -> str:
+    """Añade identificadores de fuente al texto que se entrega a la cadena técnica."""
+    if not documentos:
+        raise ValueError("La recuperación no devolvió fragmentos técnicos.")
+
+    fragmentos: list[str] = []
+    for documento in documentos:
+        fuente = documento.metadata.get("source")
+        indice = documento.metadata.get("chunk_index")
+        if not fuente or indice is None:
+            raise ValueError(
+                "Un fragmento recuperado no contiene fuente e índice válidos."
+            )
+        fragmentos.append(
+            f"[Fuente: {fuente} | Fragmento: {indice}]\n{documento.page_content}"
+        )
+    return "\n\n---\n\n".join(fragmentos)
 
 
 def recuperar_documentos(consulta: str, api_key: str, k: int) -> list[Document]:
