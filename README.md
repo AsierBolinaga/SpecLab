@@ -8,13 +8,13 @@ SpecLab es un asistente conversacional para convertir una idea de producto de so
 2. Generar un PRD con objetivos, casos de uso e historias de usuario.
 3. Recoger preferencias técnicas en el mismo hilo.
 4. Proponer un documento técnico apoyado por las fichas del corpus y mostrar sus fuentes.
-5. Descargar los documentos generados; como ampliación, exportar las historias de usuario a CSV.
+5. Descargar el PRD y el documento técnico en Markdown, y las historias de usuario en CSV.
 
 El objetivo es producir documentación para que una persona o un equipo implemente el producto. SpecLab no genera el código de ese producto ni se conecta a Jira.
 
 ## Estado actual
 
-La aplicación está en desarrollo por fases. La conversación ya está conectada con Gemini; permite generar y validar un PRD estructurado y, después, recoger preferencias técnicas en el mismo hilo. Al solicitar el documento técnico, recupera fragmentos del corpus, genera una propuesta estructurada y muestra las fuentes utilizadas. Las descargas de documentos todavía están pendientes.
+La aplicación está en desarrollo por fases. La conversación ya está conectada con Gemini; permite generar y validar un PRD estructurado y, después, recoger preferencias técnicas en el mismo hilo. Al solicitar el documento técnico, recupera fragmentos del corpus, genera una propuesta estructurada y muestra las fuentes utilizadas. El panel de resultados permite descargar el PRD y el documento técnico como Markdown, además de exportar las historias de usuario a CSV.
 
 ## Ejecutar localmente
 

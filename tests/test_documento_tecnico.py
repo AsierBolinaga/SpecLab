@@ -190,6 +190,10 @@ class DocumentoTecnicoTests(unittest.TestCase):
             self.assertEqual(app.session_state["documento_tecnico"], documento_nuevo)
             self.assertFalse(app.session_state["documento_tecnico_pendiente"])
             self.assertIn("### PostgreSQL", app.session_state["documento_tecnico_markdown"])
+            self.assertIn(
+                "Descargar documento técnico (.md)",
+                {boton.label for boton in app.get("download_button")},
+            )
             self.assertEqual(
                 app.session_state["fuentes_recuperadas"][0]["source"],
                 FUENTE,

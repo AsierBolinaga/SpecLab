@@ -17,7 +17,11 @@ from cadenas import (
     responder_conversacion,
 )
 from config import MODELOS, SEARCH_K, TEMPERATURE
-from exportadores import documento_tecnico_a_markdown, prd_a_markdown
+from exportadores import (
+    documento_tecnico_a_markdown,
+    historias_a_csv,
+    prd_a_markdown,
+)
 from rag import (
     construir_consulta_tecnica,
     formatear_contexto_recuperado,
@@ -156,6 +160,7 @@ if generar_prd_pulsado and llm is not None:
         with st.spinner("Generando y validando el PRD..."):
             nuevo_prd = generar_prd(historial, llm)
             nuevo_prd_markdown = prd_a_markdown(nuevo_prd)
+            nuevo_historias_csv = historias_a_csv(nuevo_prd)
     except (
         ChatGoogleGenerativeAIError,
         GoogleAPIError,
@@ -170,6 +175,7 @@ if generar_prd_pulsado and llm is not None:
     else:
         st.session_state.prd = nuevo_prd
         st.session_state.prd_markdown = nuevo_prd_markdown
+        st.session_state.historias_csv = nuevo_historias_csv
         st.session_state.prd_pendiente = False
         st.session_state.fase = "tecnico"
         st.session_state.mensajes.append(
@@ -277,9 +283,7 @@ if generar_documento_tecnico_pulsado and llm is not None:
 
 if st.sidebar.button("Vaciar sesión"):
     reiniciar_estado()
-st.sidebar.caption(
-    "Las descargas de documentos llegarán en una fase posterior."
-)
+st.sidebar.caption("Descarga los documentos desde el panel de resultados.")
 
 col_conversacion, col_documentos = st.columns([1.7, 1])
 
@@ -366,6 +370,21 @@ with col_documentos:
     st.subheader("Archivos generados")
     if st.session_state.prd_markdown:
         st.markdown(st.session_state.prd_markdown)
+        st.download_button(
+            "Descargar PRD (.md)",
+            data=st.session_state.prd_markdown,
+            file_name="prd.md",
+            mime="text/markdown; charset=utf-8",
+            key="descargar_prd",
+        )
+        if st.session_state.historias_csv and st.session_state.prd.historias_usuario:
+            st.download_button(
+                "Descargar historias de usuario (.csv)",
+                data=st.session_state.historias_csv,
+                file_name="historias-usuario.csv",
+                mime="text/csv; charset=utf-8",
+                key="descargar_historias_csv",
+            )
     else:
         st.info("El PRD aparecerá aquí cuando lo generes desde la conversación.")
 
@@ -377,6 +396,13 @@ with col_documentos:
                 "versión válida y debe regenerarse."
             )
         st.markdown(st.session_state.documento_tecnico_markdown)
+        st.download_button(
+            "Descargar documento técnico (.md)",
+            data=st.session_state.documento_tecnico_markdown,
+            file_name="documento-tecnico.md",
+            mime="text/markdown; charset=utf-8",
+            key="descargar_documento_tecnico",
+        )
     else:
         st.info(
             "El documento técnico aparecerá aquí cuando se implemente "

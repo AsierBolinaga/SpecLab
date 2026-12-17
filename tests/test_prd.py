@@ -1,3 +1,5 @@
+import csv
+from io import StringIO
 from pathlib import Path
 import unittest
 from unittest.mock import Mock, patch
@@ -9,7 +11,7 @@ from streamlit.testing.v1 import AppTest
 
 from cadenas import generar_prd
 from esquemas import PRD
-from exportadores import prd_a_markdown
+from exportadores import historias_a_csv, prd_a_markdown
 
 
 def crear_prd() -> PRD:
@@ -66,6 +68,34 @@ class PRDTests(unittest.TestCase):
         self.assertIn("- El archivo queda visible para el grupo.", markdown)
         self.assertTrue(markdown.endswith("\n"))
 
+    def test_exporta_historias_a_csv_escapando_comillas_y_saltos_de_linea(self) -> None:
+        prd = crear_prd()
+        prd.historias_usuario[0].criterios_aceptacion = [
+            'El texto incluye una coma, y unas "comillas".',
+            "La segunda línea conserva su salto.",
+        ]
+
+        csv_generado = historias_a_csv(prd)
+        filas = list(csv.reader(StringIO(csv_generado, newline="")))
+
+        self.assertEqual(
+            filas[0],
+            [
+                "Identificador",
+                "Título",
+                "Caso de uso asociado",
+                "Enunciado",
+                "Criterios de aceptación",
+            ],
+        )
+        self.assertEqual(filas[1][0], "HU-01")
+        self.assertEqual(
+            filas[1][4],
+            'El texto incluye una coma, y unas "comillas".\n'
+            "La segunda línea conserva su salto.",
+        )
+        self.assertTrue(csv_generado.endswith("\n"))
+
     def test_fallo_de_validacion_conserva_hilo_y_no_avanza_de_fase(self) -> None:
         with self.assertRaises(ValidationError) as contexto:
             PRD.model_validate({})
@@ -113,6 +143,17 @@ class PRDTests(unittest.TestCase):
             self.assertFalse(app.exception, app.exception)
             self.assertEqual(app.session_state["prd"], modelo_prd)
             self.assertIn("### HU-01: Publicar apuntes", app.session_state["prd_markdown"])
+            self.assertEqual(
+                list(csv.reader(StringIO(app.session_state["historias_csv"])))[1][0],
+                "HU-01",
+            )
+            self.assertEqual(
+                {boton.label for boton in app.get("download_button")},
+                {
+                    "Descargar PRD (.md)",
+                    "Descargar historias de usuario (.csv)",
+                },
+            )
             self.assertEqual(app.session_state["fase"], "tecnico")
             self.assertEqual(
                 app.session_state["mensajes"][-1]["fase"],

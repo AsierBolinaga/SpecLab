@@ -1,5 +1,8 @@
 """Exportaciones deterministas desde datos validados: no requieren un LLM."""
 
+import csv
+from io import StringIO
+
 from esquemas import DocumentoTecnico, PRD
 
 
@@ -102,5 +105,27 @@ def documento_tecnico_a_markdown(documento: DocumentoTecnico) -> str:
     return "\n".join(lineas).rstrip() + "\n"
 
 
-def historias_a_csv(prd) -> str:
-    pass
+def historias_a_csv(prd: PRD) -> str:
+    """Convierte las historias de un PRD validado a filas CSV."""
+    salida = StringIO(newline="")
+    escritor = csv.writer(salida, lineterminator="\n")
+    escritor.writerow(
+        [
+            "Identificador",
+            "Título",
+            "Caso de uso asociado",
+            "Enunciado",
+            "Criterios de aceptación",
+        ]
+    )
+    for historia in prd.historias_usuario:
+        escritor.writerow(
+            [
+                historia.identificador,
+                historia.titulo,
+                historia.caso_uso_asociado,
+                historia.enunciado,
+                "\n".join(historia.criterios_aceptacion),
+            ]
+        )
+    return salida.getvalue()
