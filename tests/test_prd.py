@@ -108,6 +108,11 @@ class PRDTests(unittest.TestCase):
 
         with patch("cadenas.generar_prd", generar_simulado):
             app = AppTest.from_file(str(ruta_app), default_timeout=120).run()
+            boton_csv = next(
+                boton for boton in app.button
+                if boton.label == "Generar CSV de historias"
+            )
+            self.assertTrue(boton_csv.disabled)
             app.session_state["api_key"] = "test-key-not-real"
             prd_anterior = crear_prd()
             app.session_state["prd"] = prd_anterior
@@ -143,6 +148,18 @@ class PRDTests(unittest.TestCase):
             self.assertFalse(app.exception, app.exception)
             self.assertEqual(app.session_state["prd"], modelo_prd)
             self.assertIn("### HU-01: Publicar apuntes", app.session_state["prd_markdown"])
+            self.assertIsNone(app.session_state["historias_csv"])
+            self.assertEqual(
+                {boton.label for boton in app.get("download_button")},
+                {"Descargar PRD (.md)"},
+            )
+            boton_csv = next(
+                boton for boton in app.button
+                if boton.label == "Generar CSV de historias"
+            )
+            self.assertFalse(boton_csv.disabled)
+            boton_csv.click().run(timeout=120)
+            self.assertFalse(app.exception, app.exception)
             self.assertEqual(
                 list(csv.reader(StringIO(app.session_state["historias_csv"])))[1][0],
                 "HU-01",

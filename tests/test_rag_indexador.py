@@ -1,11 +1,10 @@
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 from langchain_core.embeddings import Embeddings
-from streamlit.testing.v1 import AppTest
-
 import indexador
 import rag
 
@@ -34,47 +33,6 @@ class EmbeddingsQueFalla(Embeddings):
 
 
 class IndexadorRagTests(unittest.TestCase):
-    def test_interfaz_prepara_indice_con_error_y_reintento(self) -> None:
-        ruta_app = Path(__file__).resolve().parents[1] / "app.py"
-        indexar_simulado = Mock(
-            side_effect=[RuntimeError("fallo de embeddings simulado"), 273]
-        )
-
-        with patch("indexador.indexar", indexar_simulado):
-            app = AppTest.from_file(str(ruta_app), default_timeout=120).run()
-            boton = next(
-                elemento
-                for elemento in app.button
-                if elemento.label == "Preparar/actualizar índice técnico"
-            )
-            self.assertTrue(boton.disabled)
-
-            app.session_state["api_key"] = "test-key-not-real"
-            app.run(timeout=120)
-            boton = next(
-                elemento
-                for elemento in app.button
-                if elemento.label == "Preparar/actualizar índice técnico"
-            )
-            self.assertFalse(boton.disabled)
-            boton.click().run(timeout=120)
-
-            self.assertFalse(app.exception, app.exception)
-            self.assertIn("RuntimeError", app.session_state["error"])
-            indexar_simulado.assert_called_once_with("test-key-not-real")
-
-            boton = next(
-                elemento
-                for elemento in app.button
-                if elemento.label == "Preparar/actualizar índice técnico"
-            )
-            boton.click().run(timeout=120)
-
-            self.assertFalse(app.exception, app.exception)
-            self.assertIsNone(app.session_state["error"])
-            self.assertIn("273 fragmentos", app.session_state["mensaje_exito"])
-            self.assertEqual(indexar_simulado.call_count, 2)
-
     def test_indexa_fragmentos_y_recupera_documentos_con_fuente(self) -> None:
         embeddings = EmbeddingsDeterministas()
 
@@ -93,6 +51,7 @@ class IndexadorRagTests(unittest.TestCase):
                 encoding="utf-8",
             )
             base_datos = raiz / "chroma_db"
+            base_datos.mkdir()
 
             with (
                 patch.object(indexador, "CORPUS_PATH", corpus),
@@ -109,7 +68,20 @@ class IndexadorRagTests(unittest.TestCase):
                     return_value=embeddings,
                 ),
             ):
-                cantidad = indexador.indexar(api_key="clave-de-prueba")
+                with patch.object(indexador, "indexar", wraps=indexador.indexar) as crear:
+                    with ThreadPoolExecutor(max_workers=2) as ejecutor:
+                        resultados = list(
+                            ejecutor.map(
+                                indexador.asegurar_indice,
+                                ["clave-de-prueba", "clave-de-prueba"],
+                            )
+                        )
+                    self.assertCountEqual(resultados, [True, False])
+                    crear.assert_called_once_with("clave-de-prueba")
+                with patch.object(indexador, "indexar") as reindexar:
+                    self.assertFalse(indexador.asegurar_indice("clave-de-prueba"))
+                    reindexar.assert_not_called()
+                cantidad = len(indexador.cargar_y_fragmentar_corpus(corpus))
                 documentos = rag.recuperar_documentos(
                     "PostgreSQL relacional",
                     api_key="clave-de-prueba",

@@ -22,7 +22,7 @@ from exportadores import (
     historias_a_csv,
     prd_a_markdown,
 )
-from indexador import indexar
+from indexador import asegurar_indice
 from rag import (
     construir_consulta_tecnica,
     formatear_contexto_recuperado,
@@ -140,6 +140,7 @@ generar_prd_pulsado = st.sidebar.button(
     "Generar PRD",
     disabled=not puede_generar_prd,
     help="Disponible cuando haya una API key y mensajes en la fase de producto.",
+    use_container_width=True,
 )
 hay_preferencias_tecnicas = bool(st.session_state.preferencias_tecnicas)
 puede_generar_documento_tecnico = (
@@ -152,46 +153,21 @@ generar_documento_tecnico_pulsado = st.sidebar.button(
     "Generar documento técnico",
     disabled=not puede_generar_documento_tecnico,
     help="Disponible tras generar el PRD y aportar preferencias técnicas.",
+    use_container_width=True,
 )
-preparar_indice_pulsado = st.sidebar.button(
-    "Preparar/actualizar índice técnico",
-    disabled=not bool(api_key.strip()),
-    help=(
-        "Genera embeddings para las fichas del corpus con la API de Google. "
-        "Puede tardar y consumir cuota; solo se ejecuta al pulsar este botón."
+generar_csv_pulsado = st.sidebar.button(
+    "Generar CSV de historias",
+    disabled=(
+        st.session_state.prd is None
+        or not st.session_state.prd.historias_usuario
     ),
+    help="Disponible cuando el PRD contiene historias de usuario.",
+    use_container_width=True,
 )
-if preparar_indice_pulsado and api_key.strip():
+if generar_csv_pulsado:
     st.session_state.error = None
-    st.session_state.mensaje_exito = None
-    try:
-        with st.spinner("Indexando las fichas técnicas del corpus..."):
-            cantidad_fragmentos = indexar(api_key.strip())
-    except (
-        GoogleGenerativeAIError,
-        GoogleAPIError,
-        chromadb.errors.ChromaError,
-        OSError,
-        RuntimeError,
-        ValueError,
-    ) as error:
-        if isinstance(error, (RuntimeError, ValueError)):
-            detalle_error = str(error)
-        else:
-            detalle_error = (
-                "Comprueba la API key, la cuota de embeddings y los permisos "
-                "de almacenamiento."
-            )
-        st.session_state.error = (
-            "No se pudo preparar el índice técnico "
-            f"({type(error).__name__}). {detalle_error}"
-        )
-    else:
-        st.session_state.mensaje_exito = (
-            "Índice técnico preparado: "
-            f"{cantidad_fragmentos} fragmentos listos para recuperar."
-        )
-    st.rerun()
+    st.session_state.historias_csv = historias_a_csv(st.session_state.prd)
+    st.session_state.mensaje_exito = "CSV de historias generado y listo para descargar."
 
 if generar_prd_pulsado and llm is not None:
     st.session_state.error = None
@@ -201,7 +177,6 @@ if generar_prd_pulsado and llm is not None:
         with st.spinner("Generando y validando el PRD..."):
             nuevo_prd = generar_prd(historial, llm)
             nuevo_prd_markdown = prd_a_markdown(nuevo_prd)
-            nuevo_historias_csv = historias_a_csv(nuevo_prd)
     except (
         ChatGoogleGenerativeAIError,
         GoogleAPIError,
@@ -216,7 +191,7 @@ if generar_prd_pulsado and llm is not None:
     else:
         st.session_state.prd = nuevo_prd
         st.session_state.prd_markdown = nuevo_prd_markdown
-        st.session_state.historias_csv = nuevo_historias_csv
+        st.session_state.historias_csv = None
         st.session_state.prd_pendiente = False
         st.session_state.fase = "tecnico"
         st.session_state.mensajes.append(
@@ -246,6 +221,11 @@ if generar_documento_tecnico_pulsado and llm is not None:
         for preferencia in st.session_state.preferencias_tecnicas
     )
     try:
+        with st.spinner(
+            "Comprobando el índice técnico; si falta, se preparará con Google "
+            "y puede consumir cuota..."
+        ):
+            asegurar_indice(api_key.strip())
         with st.spinner("Recuperando fuentes y generando el documento técnico..."):
             documentos_recuperados = recuperar_documentos(
                 consulta,
@@ -275,14 +255,13 @@ if generar_documento_tecnico_pulsado and llm is not None:
         GoogleContextOverflowError,
         GoogleGenerativeAIError,
         chromadb.errors.ChromaError,
-        FileNotFoundError,
+        OSError,
+        RuntimeError,
         OutputParserException,
         ValidationError,
         ValueError,
     ) as error:
-        if isinstance(error, FileNotFoundError):
-            detalle_error = str(error)
-        elif isinstance(error, ValidationError):
+        if isinstance(error, ValidationError):
             detalle_error = (
                 "La salida generada no cumple el esquema del documento técnico "
                 "(ValidationError)."
@@ -322,7 +301,7 @@ if generar_documento_tecnico_pulsado and llm is not None:
         )
     st.rerun()
 
-if st.sidebar.button("Vaciar sesión"):
+if st.sidebar.button("Vaciar sesión", use_container_width=True):
     reiniciar_estado()
 st.sidebar.caption("Descarga los documentos desde el panel de resultados.")
 

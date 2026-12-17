@@ -18,8 +18,8 @@ La aplicación está disponible en [ab-speclab.streamlit.app](https://ab-speclab
 2. Describe el producto en el chat y continúa la conversación para concretar sus requisitos.
 3. Pulsa **Generar PRD** cuando esté disponible.
 4. Añade las preferencias técnicas en la conversación.
-5. Antes de generar la propuesta técnica, pulsa **Preparar/actualizar índice técnico** y espera el mensaje de confirmación. Esta operación crea embeddings para el corpus y puede tardar o consumir cuota de Google.
-6. Pulsa **Generar documento técnico**. Revisa las fuentes recuperadas y descarga los documentos desde el panel de resultados.
+5. Pulsa **Generar documento técnico**. Si falta el índice, se preparará automáticamente: la creación de embeddings puede tardar y consumir cuota de Google. Revisa las fuentes y descarga los documentos desde el panel de resultados.
+6. Para exportar las historias, pulsa **Generar CSV de historias** y después descarga el archivo desde el panel de resultados.
 
 La API key se usa para las llamadas a Gemini y a su modelo de embeddings. No la incluyas en el código, en la documentación ni en Git.
 
@@ -34,7 +34,7 @@ python -m pip install -r requirements.txt
 python -m streamlit run app.py
 ```
 
-Streamlit indicará la dirección local de la aplicación (normalmente `http://localhost:8501`). Para preparar el índice local, utiliza **Preparar/actualizar índice técnico** en la interfaz o ejecuta `python indexador.py` desde la carpeta del proyecto. El script solicita la clave de forma oculta si no está definida en `GOOGLE_API_KEY`.
+Streamlit indicará la dirección local de la aplicación (normalmente `http://localhost:8501`). El índice se prepara automáticamente cuando se necesita; también puedes reconstruirlo ejecutando `python indexador.py` desde la carpeta del proyecto. El script solicita la clave de forma oculta si no está definida en `GOOGLE_API_KEY`.
 
 ## Corpus y recuperación técnica
 
@@ -42,7 +42,7 @@ La carpeta `corpus/` contiene 46 fichas Markdown sobre tecnologías y áreas de 
 
 El indexador genera embeddings con `gemini-embedding-001` y los guarda en ChromaDB, en `chroma_db/`. Al crear una propuesta técnica, SpecLab recupera hasta K fragmentos (3 por defecto) relacionados con el PRD y las preferencias del usuario. La consulta al corpus ocurre al pedir el documento técnico, no en cada turno de conversación.
 
-En Streamlit Community Cloud, el índice se guarda en el almacenamiento local del despliegue. Si ese almacenamiento se recrea y el índice desaparece, vuelve a pulsar **Preparar/actualizar índice técnico**.
+En Streamlit Community Cloud, el índice se guarda en el almacenamiento local del despliegue. Si ese almacenamiento se recrea y el índice desaparece, se volverá a preparar automáticamente al generar el documento técnico. Si cambias el corpus, es necesario reconstruir el índice; la detección de cambios no es automática.
 
 ## Tecnologías
 

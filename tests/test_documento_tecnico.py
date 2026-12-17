@@ -138,6 +138,10 @@ class DocumentoTecnicoTests(unittest.TestCase):
         with (
             patch("rag.recuperar_documentos", recuperar),
             patch("cadenas.generar_documento_tecnico", generar),
+            patch(
+                "indexador.asegurar_indice",
+                side_effect=[RuntimeError("fallo simulado"), False, False],
+            ) as asegurar,
         ):
             app = AppTest.from_file(str(ruta_app), default_timeout=120).run()
             app.session_state["api_key"] = "test-key-not-real"
@@ -165,6 +169,17 @@ class DocumentoTecnicoTests(unittest.TestCase):
                 if elemento.label == "Generar documento técnico"
             )
             self.assertFalse(boton.disabled)
+            boton.click().run(timeout=120)
+            self.assertFalse(app.exception, app.exception)
+            self.assertIn("RuntimeError", app.session_state["error"])
+            self.assertEqual(app.session_state["documento_tecnico"], documento_anterior)
+            recuperar.assert_not_called()
+
+            boton = next(
+                elemento
+                for elemento in app.button
+                if elemento.label == "Generar documento técnico"
+            )
             boton.click().run(timeout=120)
             self.assertFalse(app.exception, app.exception)
             self.assertEqual(app.session_state["documento_tecnico"], documento_anterior)
@@ -199,6 +214,7 @@ class DocumentoTecnicoTests(unittest.TestCase):
                 FUENTE,
             )
             self.assertEqual(recuperar.call_count, 2)
+            self.assertEqual(asegurar.call_count, 3)
             self.assertEqual(recuperar.call_args.args[1], "test-key-not-real")
             self.assertEqual(recuperar.call_args.args[2], 3)
             self.assertIn(

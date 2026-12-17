@@ -2,6 +2,7 @@
 import os
 from getpass import getpass
 from pathlib import Path
+from threading import RLock
 
 import chromadb
 from langchain_chroma import Chroma
@@ -22,6 +23,7 @@ from config import (
 
 COLECCION_TEMPORAL = f"{COLLECTION_NAME}_staging"
 COLECCION_ANTERIOR = f"{COLLECTION_NAME}_backup"
+_bloqueo_indexacion = RLock()
 
 
 def _obtener_api_key(api_key: str | None = None) -> str:
@@ -85,6 +87,29 @@ def cargar_y_fragmentar_corpus(
 
 def indexar(api_key: str | None = None) -> int:
     """Reconstruye la colección persistente y devuelve el número indexado."""
+    with _bloqueo_indexacion:
+        return _indexar(api_key)
+
+
+def asegurar_indice(api_key: str) -> bool:
+    """Prepara el índice si falta; devuelve True si se ha construido."""
+    with _bloqueo_indexacion:
+        if CHROMA_DB_PATH.exists():
+            cliente = chromadb.PersistentClient(path=str(CHROMA_DB_PATH))
+            try:
+                nombres = {coleccion.name for coleccion in cliente.list_collections()}
+                if (
+                    COLLECTION_NAME in nombres
+                    and cliente.get_collection(name=COLLECTION_NAME).count() > 0
+                ):
+                    return False
+            finally:
+                cliente.close()
+        indexar(api_key)
+        return True
+
+
+def _indexar(api_key: str | None = None) -> int:
     clave = _obtener_api_key(api_key)
     fragmentos = cargar_y_fragmentar_corpus(CORPUS_PATH)
     embeddings = GoogleGenerativeAIEmbeddings(
