@@ -22,6 +22,7 @@ from exportadores import (
     historias_a_csv,
     prd_a_markdown,
 )
+from indexador import indexar
 from rag import (
     construir_consulta_tecnica,
     formatear_contexto_recuperado,
@@ -152,6 +153,46 @@ generar_documento_tecnico_pulsado = st.sidebar.button(
     disabled=not puede_generar_documento_tecnico,
     help="Disponible tras generar el PRD y aportar preferencias técnicas.",
 )
+preparar_indice_pulsado = st.sidebar.button(
+    "Preparar/actualizar índice técnico",
+    disabled=not bool(api_key.strip()),
+    help=(
+        "Genera embeddings para las fichas del corpus con la API de Google. "
+        "Puede tardar y consumir cuota; solo se ejecuta al pulsar este botón."
+    ),
+)
+if preparar_indice_pulsado and api_key.strip():
+    st.session_state.error = None
+    st.session_state.mensaje_exito = None
+    try:
+        with st.spinner("Indexando las fichas técnicas del corpus..."):
+            cantidad_fragmentos = indexar(api_key.strip())
+    except (
+        GoogleGenerativeAIError,
+        GoogleAPIError,
+        chromadb.errors.ChromaError,
+        OSError,
+        RuntimeError,
+        ValueError,
+    ) as error:
+        if isinstance(error, (RuntimeError, ValueError)):
+            detalle_error = str(error)
+        else:
+            detalle_error = (
+                "Comprueba la API key, la cuota de embeddings y los permisos "
+                "de almacenamiento."
+            )
+        st.session_state.error = (
+            "No se pudo preparar el índice técnico "
+            f"({type(error).__name__}). {detalle_error}"
+        )
+    else:
+        st.session_state.mensaje_exito = (
+            "Índice técnico preparado: "
+            f"{cantidad_fragmentos} fragmentos listos para recuperar."
+        )
+    st.rerun()
+
 if generar_prd_pulsado and llm is not None:
     st.session_state.error = None
     st.session_state.mensaje_exito = None
@@ -404,10 +445,7 @@ with col_documentos:
             key="descargar_documento_tecnico",
         )
     else:
-        st.info(
-            "El documento técnico aparecerá aquí cuando se implemente "
-            "la recuperación del corpus y su generación."
-        )
+        st.info("El documento técnico aparecerá aquí cuando lo generes.")
 
     st.subheader("Fuentes recuperadas")
     if st.session_state.fuentes_recuperadas:
@@ -417,4 +455,6 @@ with col_documentos:
             ):
                 st.markdown(fuente["contenido"])
     else:
-        st.caption("Las fuentes del corpus aparecerán al implementar el RAG.")
+        st.caption(
+            "Las fuentes del corpus aparecerán al generar el documento técnico."
+        )
