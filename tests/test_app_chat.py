@@ -1,0 +1,60 @@
+from pathlib import Path
+import unittest
+from unittest.mock import Mock, patch
+
+from langchain_core.messages import AIMessage
+from langchain_google_genai import ChatGoogleGenerativeAI
+from langchain_google_genai.chat_models import GoogleAuthenticationError
+from streamlit.testing.v1 import AppTest
+
+
+class ConversacionAppTest(unittest.TestCase):
+    def test_historial_respuesta_y_error_de_proveedor(self) -> None:
+        invocar_simulado = Mock(
+            side_effect=[
+                AIMessage(content="¿Qué usuarios utilizarán el producto?"),
+                GoogleAuthenticationError("credenciales simuladas"),
+            ]
+        )
+
+        ruta_app = Path(__file__).resolve().parents[1] / "app.py"
+        app = AppTest.from_file(str(ruta_app), default_timeout=120).run()
+        self.assertFalse(app.exception, app.exception)
+        app.session_state["api_key"] = "test-key-not-real"
+        app.run(timeout=120)
+
+        with patch.object(ChatGoogleGenerativeAI, "invoke", invocar_simulado):
+            app.chat_input[0].set_value("Quiero crear una aplicación").run(timeout=120)
+            self.assertFalse(app.exception, app.exception)
+            self.assertEqual(
+                app.session_state["mensajes"][-1]["contenido"],
+                "¿Qué usuarios utilizarán el producto?",
+            )
+            mensajes_primera_llamada = (
+                invocar_simulado.call_args_list[0].args[0].to_messages()
+            )
+            contenido_primera_llamada = [
+                mensaje.content for mensaje in mensajes_primera_llamada
+            ]
+            self.assertEqual(
+                contenido_primera_llamada.count("Quiero crear una aplicación"),
+                1,
+            )
+            self.assertEqual(
+                [mensaje.type for mensaje in mensajes_primera_llamada[-2:]],
+                ["ai", "human"],
+            )
+
+            app.chat_input[0].set_value("Provocar fallo").run(timeout=120)
+            self.assertFalse(app.exception, app.exception)
+            self.assertEqual(
+                app.session_state["mensajes"][-1]["contenido"],
+                "Provocar fallo",
+            )
+            self.assertEqual(app.session_state["mensajes"][-1]["rol"], "user")
+            self.assertIn("GoogleAuthenticationError", app.session_state["error"])
+            self.assertEqual(len(app.session_state["mensajes"]), 4)
+
+
+if __name__ == "__main__":
+    unittest.main()

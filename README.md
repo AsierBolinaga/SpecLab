@@ -14,7 +14,7 @@ El objetivo es producir documentación para que una persona o un equipo implemen
 
 ## Estado actual
 
-La aplicación está en desarrollo por fases. La primera fase prepara la interfaz de Streamlit y el estado de sesión: permite introducir la configuración, visualizar la conversación y guardar mensajes enviados durante la sesión. La respuesta del modelo, la generación de documentos, la recuperación del corpus y las descargas todavía están pendientes; por ello, los controles de generación aparecen deshabilitados.
+La aplicación está en desarrollo por fases. La conversación ya está conectada con Gemini: SpecLab conserva el historial durante la sesión y utiliza una pregunta cada vez para aclarar el producto. La generación del PRD y del documento técnico, la recuperación del corpus y las descargas todavía están pendientes; por ello, los controles de generación aparecen deshabilitados.
 
 ## Ejecutar localmente
 

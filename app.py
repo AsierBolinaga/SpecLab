@@ -1,11 +1,31 @@
 import streamlit as st
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from langchain_google_genai import ChatGoogleGenerativeAI
+from langchain_google_genai.chat_models import (
+    ChatGoogleGenerativeAIError,
+    GoogleAPIError,
+    GoogleContextOverflowError,
+)
 
+from cadenas import responder_conversacion
 from config import MODELOS, SEARCH_K, TEMPERATURE
 
 st.set_page_config(page_title="SpecLab", page_icon="🧭", layout="wide")
 st.title("SpecLab")
 st.caption("Asistente para definir productos de software")
+
+
+def convertir_historial(historial: list[dict[str, str]]) -> list[BaseMessage]:
+    """Adapta los mensajes de la sesión a los tipos que espera LangChain."""
+    mensajes_langchain: list[BaseMessage] = []
+    for mensaje in historial:
+        if mensaje["rol"] == "user":
+            mensajes_langchain.append(HumanMessage(content=mensaje["contenido"]))
+        elif mensaje["rol"] == "assistant":
+            mensajes_langchain.append(AIMessage(content=mensaje["contenido"]))
+        else:
+            raise ValueError(f"Rol de mensaje no compatible: {mensaje['rol']}")
+    return mensajes_langchain
 
 
 def _valores_iniciales() -> dict:
@@ -114,6 +134,9 @@ with col_conversacion:
     )
     st.caption(f"Etapa actual: {nombre_fase}")
 
+    if st.session_state.error:
+        st.error(st.session_state.error)
+
     for mensaje in st.session_state.mensajes:
         with st.chat_message(mensaje["rol"]):
             st.markdown(mensaje["contenido"])
@@ -122,22 +145,55 @@ with col_conversacion:
         "Describe el producto que quieres crear...",
         disabled=llm is None,
     )
-    if mensaje_nuevo:
-        st.session_state.mensajes.append(
-            {
-                "rol": "user",
-                "contenido": mensaje_nuevo,
-                "fase": st.session_state.fase,
-            }
-        )
-        with st.chat_message("user"):
-            st.markdown(mensaje_nuevo)
-        st.info(
-            "El mensaje se ha guardado en esta sesión. "
-            "La respuesta del modelo se conectará en la siguiente fase."
-        )
-    elif llm is not None:
-        st.caption("La conversación con el modelo aún no está conectada.")
+    if mensaje_nuevo is not None:
+        mensaje = mensaje_nuevo.strip()
+        if not mensaje:
+            st.warning("Escribe un mensaje antes de enviarlo.")
+        elif llm is not None:
+            st.session_state.error = None
+            historial = convertir_historial(st.session_state.mensajes)
+            st.session_state.mensajes.append(
+                {
+                    "rol": "user",
+                    "contenido": mensaje,
+                    "fase": st.session_state.fase,
+                }
+            )
+            try:
+                with st.spinner("SpecLab está preparando una respuesta..."):
+                    respuesta = responder_conversacion(
+                        mensaje,
+                        historial,
+                        st.session_state.fase,
+                        llm,
+                    )
+            except (
+                ChatGoogleGenerativeAIError,
+                GoogleAPIError,
+                GoogleContextOverflowError,
+            ) as error:
+                st.session_state.error = (
+                    "Gemini no pudo responder "
+                    f"({type(error).__name__}). Comprueba la API key, el modelo, "
+                    "la cuota disponible y la conexión, y vuelve a intentarlo."
+                )
+            else:
+                if respuesta.strip():
+                    st.session_state.mensajes.append(
+                        {
+                            "rol": "assistant",
+                            "contenido": respuesta,
+                            "fase": st.session_state.fase,
+                        }
+                    )
+                else:
+                    st.session_state.error = (
+                        "Gemini devolvió una respuesta vacía. "
+                        "Puedes continuar enviando otra pregunta."
+                    )
+            st.rerun()
+        else:
+            st.error("Configura una API key válida antes de enviar mensajes.")
 
 with col_documentos:
     st.subheader("Archivos generados")
