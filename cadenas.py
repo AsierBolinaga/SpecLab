@@ -1,29 +1,54 @@
 from langchain_core.messages import BaseMessage
 from langchain_google_genai import ChatGoogleGenerativeAI
 
-from esquemas import DocumentoTecnico, PRD
+from esquemas import DocumentoTecnico, PRD, TurnoTecnico
+from exportadores import prd_a_markdown
 from prompts import (
     CONVERSACION_PRODUCTO_PROMPT,
     CONVERSACION_TECNICA_PROMPT,
     DOCUMENTO_TECNICO_PROMPT,
     PRD_PROMPT,
 )
+from validacion import ids_prd, validar_prd, validar_tecnico
 
 
-def responder_conversacion(mensaje: str, historial: list[BaseMessage], fase: str,
-                            llm: ChatGoogleGenerativeAI) -> str:
-    """Ejecuta la cadena de conversación adecuada para la fase controlada por Python."""
-    prompt = CONVERSACION_PRODUCTO_PROMPT if fase == "producto" else CONVERSACION_TECNICA_PROMPT
-    cadena = prompt | llm
-    respuesta = cadena.invoke({"historial": historial, "mensaje": mensaje})
-    return respuesta.text
+def responder_conversacion(
+    mensaje: str,
+    historial: list[BaseMessage],
+    fase: str,
+    llm: ChatGoogleGenerativeAI,
+    *,
+    prd_markdown: str = "",
+    decisiones: str = "",
+) -> str | TurnoTecnico:
+    """Una llamada por turno, incluso al interpretar las decisiones técnicas."""
+    datos = {"historial": historial, "mensaje": mensaje, "prd": prd_markdown}
+    if fase == "producto":
+        cadena = CONVERSACION_PRODUCTO_PROMPT | llm
+        return cadena.invoke(datos).text
+
+    cadena = CONVERSACION_TECNICA_PROMPT | llm.with_structured_output(TurnoTecnico)
+    return TurnoTecnico.model_validate(cadena.invoke({**datos, "decisiones": decisiones}))
 
 
-def generar_prd(historial: list[BaseMessage], llm: ChatGoogleGenerativeAI) -> PRD:
-    """Genera y valida el PRD estructurado a partir del hilo de producto."""
+def generar_prd(
+    historial: list[BaseMessage],
+    llm: ChatGoogleGenerativeAI,
+    *,
+    anterior: PRD | None = None,
+    reservados=(),
+) -> PRD:
+    """Comprueba el borrador contra el PRD vigente antes de sustituirlo."""
     cadena = PRD_PROMPT | llm.with_structured_output(PRD)
-    resultado = cadena.invoke({"historial": historial})
-    return PRD.model_validate(resultado)
+    retirados = set(reservados) - ids_prd(anterior)
+    resultado = cadena.invoke({
+        "historial": historial,
+        "anterior": prd_a_markdown(anterior) if anterior is not None else "Primer PRD.",
+        "retirados": ", ".join(sorted(retirados)) or "Ninguno.",
+    })
+    prd = PRD.model_validate(resultado)
+    validar_prd(prd, anterior, reservados)
+    return prd
 
 
 def generar_documento_tecnico(
@@ -43,20 +68,5 @@ def generar_documento_tecnico(
         }
     )
     documento = DocumentoTecnico.model_validate(resultado)
-    if not documento.fuentes:
-        raise ValueError("El documento técnico no incluye fuentes recuperadas.")
-
-    fuentes_permitidas = set(fuentes_disponibles)
-    fuentes_desconocidas = sorted(
-        {
-            fuente.fuente
-            for fuente in documento.fuentes
-            if fuente.fuente not in fuentes_permitidas
-        }
-    )
-    if fuentes_desconocidas:
-        raise ValueError(
-            "El modelo ha citado fuentes que no se recuperaron: "
-            + ", ".join(fuentes_desconocidas)
-        )
+    validar_tecnico(documento, fuentes_disponibles)
     return documento

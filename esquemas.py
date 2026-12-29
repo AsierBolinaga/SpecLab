@@ -1,9 +1,11 @@
-"""Estructuras de los dos documentos que genera SpecLab.
+"""Estructuras de los documentos y de la entrevista técnica de SpecLab.
 
 Las clases internas describen sus elementos. Los campos son obligatorios;
 Pydantic comprueba los tipos, pero no la corrección del contenido generado.
 """
-from pydantic import BaseModel
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, model_validator
 
 
 class PRD(BaseModel):
@@ -47,3 +49,27 @@ class DocumentoTecnico(BaseModel):
     reglas_desarrollo: list[str]
     fuentes: list[FuenteTecnica]
     decisiones_pendientes: list[str]
+
+
+class DecisionTecnica(BaseModel):
+    """Cambio en un único tema, expresado sin depender de 'sí' o 'la primera'."""
+
+    model_config = ConfigDict(str_strip_whitespace=True, str_min_length=1)
+    tema: str
+    estado: Literal["confirmada", "por evaluar", "pendiente", "descartada"]
+    detalle: str
+
+
+class TurnoTecnico(BaseModel):
+    """Respuesta para el chat y cambios interpretados en la misma llamada."""
+
+    model_config = ConfigDict(str_strip_whitespace=True, str_min_length=1)
+    respuesta: str
+    cambios: list[DecisionTecnica]
+
+    @model_validator(mode="after")
+    def temas_unicos(self):
+        temas = [c.tema.casefold() for c in self.cambios]
+        if len(temas) != len(set(temas)):
+            raise ValueError("Hay dos decisiones sobre un mismo tema en el turno.")
+        return self

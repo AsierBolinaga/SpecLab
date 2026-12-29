@@ -21,6 +21,9 @@ from cadenas import (
     responder_conversacion,
 )
 from config import MODELOS, SEARCH_K, TEMPERATURE
+from entrevista import aplicar_turno, contexto_generador, resumir_decisiones
+from esquemas import TurnoTecnico
+from validacion import ErrorDocumento, ids_prd, resumir_cambios_prd
 from exportadores import (
     documento_tecnico_a_markdown,
     historias_a_csv,
@@ -40,7 +43,7 @@ st.title("SpecLab")
 st.caption("Asistente para definir productos de software")
 
 
-def convertir_historial(historial: list[dict[str, str]]) -> list[BaseMessage]:
+def convertir_historial(historial: list[dict]) -> list[BaseMessage]:
     """Adapta los mensajes de la sesión a los tipos que espera LangChain."""
     mensajes_langchain: list[BaseMessage] = []
     for mensaje in historial:
@@ -67,6 +70,9 @@ def _valores_iniciales() -> dict:
         ],
         "fase": "producto",
         "preferencias_tecnicas": [],
+        "decisiones_tecnicas": {},
+        "ids_reservados": set(),
+        "inicio_edicion": None,
         "prd": None,
         "prd_markdown": None,
         "documento_tecnico": None,
@@ -91,6 +97,19 @@ def reiniciar_estado() -> None:
     for clave in _valores_iniciales():
         st.session_state.pop(clave, None)
     iniciar_estado()
+
+
+def _registrar_error(etapa: str, error: Exception) -> None:
+    traza = " > ".join(
+        f"{Path(marco.filename).name}:{marco.lineno}:{marco.name}"
+        for marco in traceback.extract_tb(error.__traceback__)
+    )
+    logger.error(
+        "Error en %s (%s). Traza sin datos: %s",
+        etapa,
+        type(error).__name__,
+        traza,
+    )
 
 
 iniciar_estado()
@@ -134,18 +153,28 @@ else:
     st.sidebar.info("Introduce la API key para habilitar las funciones del modelo.")
 
 st.sidebar.divider()
+inicio = st.session_state.inicio_edicion
+mensajes_producto = (
+    st.session_state.mensajes[inicio[0]:]
+    if inicio is not None
+    else st.session_state.mensajes
+)
 hay_mensajes_usuario = any(
-    mensaje["rol"] == "user" for mensaje in st.session_state.mensajes
+    mensaje["rol"] == "user"
+    and mensaje["fase"] == "producto"
+    and not mensaje.get("fallido")
+    for mensaje in mensajes_producto
 )
 puede_generar_prd = (
     llm is not None
     and st.session_state.fase == "producto"
     and hay_mensajes_usuario
+    and (st.session_state.inicio_edicion is None or st.session_state.prd_pendiente)
 )
 generar_prd_pulsado = st.sidebar.button(
     "Generar PRD",
     disabled=not puede_generar_prd,
-    help="Disponible cuando haya una API key y mensajes en la fase de producto.",
+    help="Disponible cuando haya una API key y un mensaje válido de producto.",
     use_container_width=True,
 )
 modificar_prd_pulsado = st.sidebar.button(
@@ -155,6 +184,10 @@ modificar_prd_pulsado = st.sidebar.button(
     use_container_width=True,
 )
 if modificar_prd_pulsado:
+    st.session_state.inicio_edicion = (
+        len(st.session_state.mensajes),
+        st.session_state.documento_tecnico_pendiente,
+    )
     st.session_state.fase = "producto"
     st.session_state.error = None
     st.session_state.mensaje_exito = (
@@ -162,17 +195,36 @@ if modificar_prd_pulsado:
     )
     st.rerun()
 
+if st.session_state.inicio_edicion is not None:
+    if st.sidebar.button("Cancelar edición del PRD", use_container_width=True):
+        inicio, tecnico_pendiente = st.session_state.inicio_edicion
+        # Solo se retiran los mensajes de la edición cancelada.
+        st.session_state.mensajes = st.session_state.mensajes[:inicio]
+        st.session_state.prd_pendiente = False
+        st.session_state.documento_tecnico_pendiente = tecnico_pendiente
+        st.session_state.inicio_edicion = None
+        st.session_state.fase = "tecnico"
+        st.session_state.error = None
+        st.session_state.mensaje_exito = "Se mantiene el PRD anterior."
+        st.rerun()
+
 hay_preferencias_tecnicas = bool(st.session_state.preferencias_tecnicas)
+hay_respuestas_tecnicas = any(
+    mensaje["rol"] == "user"
+    and mensaje["fase"] == "tecnico"
+    and not mensaje.get("fallido")
+    for mensaje in st.session_state.mensajes
+)
 puede_generar_documento_tecnico = (
     llm is not None
     and st.session_state.fase == "tecnico"
     and st.session_state.prd is not None
-    and hay_preferencias_tecnicas
+    and (hay_preferencias_tecnicas or hay_respuestas_tecnicas)
 )
 generar_documento_tecnico_pulsado = st.sidebar.button(
     "Generar documento técnico",
     disabled=not puede_generar_documento_tecnico,
-    help="Disponible tras generar el PRD y aportar preferencias técnicas.",
+    help="Disponible tras generar el PRD y responder en la fase técnica.",
     use_container_width=True,
 )
 generar_csv_pulsado = st.sidebar.button(
@@ -192,28 +244,44 @@ if generar_csv_pulsado:
 if generar_prd_pulsado and llm is not None:
     st.session_state.error = None
     st.session_state.mensaje_exito = None
+    inicio = st.session_state.inicio_edicion
+    mensajes = st.session_state.mensajes[inicio[0]:] if inicio else st.session_state.mensajes
     historial = convertir_historial(
         [
-            mensaje for mensaje in st.session_state.mensajes
-            if mensaje["fase"] == "producto"
+            mensaje for mensaje in mensajes
+            if mensaje["fase"] == "producto" and not mensaje.get("fallido")
         ]
     )
     try:
         with st.spinner("Generando y validando el PRD..."):
-            nuevo_prd = generar_prd(historial, llm)
+            nuevo_prd = generar_prd(
+                historial, llm,
+                anterior=st.session_state.prd,
+                reservados=st.session_state.ids_reservados,
+            )
             nuevo_prd_markdown = prd_a_markdown(nuevo_prd)
     except (
         ChatGoogleGenerativeAIError,
         GoogleAPIError,
         GoogleContextOverflowError,
+        GoogleGenerativeAIError,
         OutputParserException,
         ValidationError,
+        ValueError,
+        RuntimeError,
+        OSError,
     ) as error:
+        _registrar_error("generación del PRD", error)
+        detalle = str(error) if isinstance(error, ErrorDocumento) else type(error).__name__
         st.session_state.error = (
-            f"No se pudo generar y validar el PRD ({type(error).__name__}). "
+            f"No se pudo generar y validar el PRD ({detalle}). "
             "Se conserva la versión válida anterior, si existía."
         )
     else:
+        cambios_prd = resumir_cambios_prd(st.session_state.prd, nuevo_prd)
+        st.session_state.ids_reservados.update(ids_prd(st.session_state.prd))
+        st.session_state.ids_reservados.update(ids_prd(nuevo_prd))
+        st.session_state.inicio_edicion = None
         st.session_state.prd = nuevo_prd
         st.session_state.prd_markdown = nuevo_prd_markdown
         st.session_state.historias_csv = None
@@ -232,25 +300,27 @@ if generar_prd_pulsado and llm is not None:
             }
         )
         st.session_state.mensaje_exito = (
-            "PRD generado y validado. La conversación ha pasado a la fase técnica."
+            f"PRD generado y validado. {cambios_prd} "
+            "La conversación ha pasado a la fase técnica."
         )
     st.rerun()
 
 if generar_documento_tecnico_pulsado and llm is not None:
     st.session_state.error = None
     st.session_state.mensaje_exito = None
+    vigentes = st.session_state.decisiones_tecnicas
     consulta = construir_consulta_tecnica(
         st.session_state.prd,
-        st.session_state.preferencias_tecnicas,
+        [
+            *resumir_decisiones(vigentes),
+            *st.session_state.preferencias_tecnicas,
+        ],
     )
-    preferencias = "\n".join(
-        f"- {preferencia}"
-        for preferencia in st.session_state.preferencias_tecnicas
-    )
+    preferencias = contexto_generador(vigentes, st.session_state.preferencias_tecnicas)
     etapa = "preparación del índice"
     try:
         with st.spinner(
-            "Comprobando el índice técnico; si falta, se preparará con Google "
+            "Comprobando el índice técnico. Si falta, se preparará con Google "
             "y puede consumir cuota..."
         ):
             asegurar_indice(api_key.strip())
@@ -279,6 +349,14 @@ if generar_documento_tecnico_pulsado and llm is not None:
             nuevo_documento_tecnico_markdown = documento_tecnico_a_markdown(
                 nuevo_documento_tecnico
             )
+        nuevas_fuentes = [
+            {
+                "source": documento.metadata["source"],
+                "chunk_index": documento.metadata["chunk_index"],
+                "contenido": documento.page_content,
+            }
+            for documento in documentos_recuperados
+        ]
     except (
         ChatGoogleGenerativeAIError,
         GoogleAPIError,
@@ -291,16 +369,7 @@ if generar_documento_tecnico_pulsado and llm is not None:
         ValidationError,
         ValueError,
     ) as error:
-        traza = " > ".join(
-            f"{Path(marco.filename).name}:{marco.lineno}:{marco.name}"
-            for marco in traceback.extract_tb(error.__traceback__)
-        )
-        logger.error(
-            "Error en %s (%s). Traza sin datos: %s",
-            etapa,
-            type(error).__name__,
-            traza,
-        )
+        _registrar_error(etapa, error)
         if isinstance(error, ValidationError):
             detalle_error = (
                 "La salida generada no cumple el esquema del documento técnico "
@@ -311,7 +380,7 @@ if generar_documento_tecnico_pulsado and llm is not None:
                 "El modelo no devolvió una salida estructurada válida "
                 "(OutputParserException)."
             )
-        elif isinstance(error, ValueError):
+        elif isinstance(error, ErrorDocumento):
             detalle_error = str(error)
         else:
             detalle_error = (
@@ -327,14 +396,7 @@ if generar_documento_tecnico_pulsado and llm is not None:
         st.session_state.documento_tecnico_markdown = (
             nuevo_documento_tecnico_markdown
         )
-        st.session_state.fuentes_recuperadas = [
-            {
-                "source": documento.metadata["source"],
-                "chunk_index": documento.metadata["chunk_index"],
-                "contenido": documento.page_content,
-            }
-            for documento in documentos_recuperados
-        ]
+        st.session_state.fuentes_recuperadas = nuevas_fuentes
         st.session_state.documento_tecnico_pendiente = False
         st.session_state.mensaje_exito = (
             "Documento técnico generado y validado con las fuentes recuperadas."
@@ -361,6 +423,12 @@ with col_conversacion:
     if st.session_state.mensaje_exito:
         st.success(st.session_state.mensaje_exito)
 
+    if st.session_state.fase == "tecnico" and st.session_state.decisiones_tecnicas:
+        with st.expander("Decisiones técnicas vigentes", expanded=True):
+            for resumen in resumir_decisiones(st.session_state.decisiones_tecnicas):
+                st.text(resumen)
+            st.caption("Si una interpretación es incorrecta, corrígela en el chat.")
+
     for mensaje in st.session_state.mensajes:
         with st.chat_message(mensaje["rol"]):
             st.markdown(mensaje["contenido"])
@@ -378,48 +446,65 @@ with col_conversacion:
         elif llm is not None:
             st.session_state.error = None
             st.session_state.mensaje_exito = None
-            if st.session_state.fase == "tecnico":
-                st.session_state.preferencias_tecnicas.append(mensaje)
-                if st.session_state.documento_tecnico is not None:
-                    st.session_state.documento_tecnico_pendiente = True
-            elif st.session_state.prd is not None:
+            fase = st.session_state.fase
+            if fase == "producto" and st.session_state.prd is not None:
                 st.session_state.prd_pendiente = True
                 if st.session_state.documento_tecnico is not None:
                     st.session_state.documento_tecnico_pendiente = True
-            mensajes_historial = st.session_state.mensajes
-            if st.session_state.fase == "producto":
-                mensajes_historial = [
-                    entrada for entrada in mensajes_historial
-                    if entrada["fase"] == "producto"
-                ]
-            historial = convertir_historial(mensajes_historial)
-            st.session_state.mensajes.append(
-                {
-                    "rol": "user",
-                    "contenido": mensaje,
-                    "fase": st.session_state.fase,
-                }
+
+            hilo = [
+                m for m in st.session_state.mensajes
+                if m["fase"] == fase and not m.get("fallido")
+            ]
+            historial = convertir_historial(hilo)
+            pregunta = next(
+                (m["contenido"] for m in reversed(hilo) if m["rol"] == "assistant"),
+                "",
             )
+            entrada = {"rol": "user", "contenido": mensaje, "fase": fase}
+            st.session_state.mensajes.append(entrada)
             try:
                 with st.spinner("SpecLab está preparando una respuesta..."):
-                    respuesta = responder_conversacion(
+                    turno = responder_conversacion(
                         mensaje,
                         historial,
-                        st.session_state.fase,
+                        fase,
                         llm,
+                        prd_markdown=st.session_state.prd_markdown or "",
+                        decisiones="\n".join(
+                            resumir_decisiones(st.session_state.decisiones_tecnicas)
+                        ),
                     )
             except (
                 ChatGoogleGenerativeAIError,
                 GoogleAPIError,
                 GoogleContextOverflowError,
+                GoogleGenerativeAIError,
+                OutputParserException,
+                ValidationError,
+                ValueError,
+                RuntimeError,
+                OSError,
             ) as error:
+                entrada["fallido"] = True
+                _registrar_error(f"conversación de {fase}", error)
                 st.session_state.error = (
-                    "Gemini no pudo responder "
-                    f"({type(error).__name__}). Comprueba la API key, el modelo, "
-                    "la cuota disponible y la conexión, y vuelve a intentarlo."
+                    f"Gemini no pudo responder ({type(error).__name__}). "
+                    "Las decisiones vigentes se conservan. Vuelve a enviar el mensaje."
                 )
             else:
+                respuesta = turno.respuesta if isinstance(turno, TurnoTecnico) else turno
                 if respuesta.strip():
+                    if fase == "tecnico":
+                        if isinstance(turno, TurnoTecnico) and turno.cambios:
+                            entrada["cambios"] = [c.model_dump() for c in turno.cambios]
+                            st.session_state.decisiones_tecnicas = aplicar_turno(
+                                st.session_state.decisiones_tecnicas, turno, pregunta, mensaje
+                            )
+                        else:
+                            st.session_state.preferencias_tecnicas.append(mensaje)
+                        if st.session_state.documento_tecnico is not None:
+                            st.session_state.documento_tecnico_pendiente = True
                     st.session_state.mensajes.append(
                         {
                             "rol": "assistant",
@@ -428,6 +513,11 @@ with col_conversacion:
                         }
                     )
                 else:
+                    entrada["fallido"] = True
+                    _registrar_error(
+                        f"conversación de {fase}",
+                        ValueError("El modelo devolvió una respuesta vacía."),
+                    )
                     st.session_state.error = (
                         "Gemini devolvió una respuesta vacía. "
                         "Puedes continuar enviando otra pregunta."

@@ -1,0 +1,154 @@
+"""Comprobaciones de contenido antes de publicar un documento en la sesión."""
+
+import re
+
+from esquemas import DocumentoTecnico, PRD
+
+
+class ErrorDocumento(ValueError):
+    """Diagnóstico de campo apto para la interfaz, sin volcar datos del proveedor."""
+
+
+def _comprobar_campos(datos, ruta: str) -> None:
+    """Los modelos admiten borradores. Al publicar se exige contenido útil."""
+    if isinstance(datos, dict):
+        for nombre, valor in datos.items():
+            _comprobar_campos(valor, f"{ruta}.{nombre}")
+    elif isinstance(datos, list):
+        if not datos and ruta != "tecnico.decisiones_pendientes":
+            raise ErrorDocumento(f"{ruta} necesita al menos un elemento.")
+        for indice, valor in enumerate(datos, start=1):
+            _comprobar_campos(valor, f"{ruta}[{indice}]")
+    elif isinstance(datos, str) and not datos.strip():
+        raise ErrorDocumento(f"{ruta} está vacío.")
+
+
+def ids_prd(prd: PRD | None) -> set[str]:
+    if prd is None:
+        return set()
+    return {elemento.identificador for elemento in [*prd.casos_uso, *prd.historias_usuario]}
+
+
+def _clave(texto: str) -> str:
+    return " ".join(texto.casefold().split())
+
+
+def _validar_ids(elementos, anteriores, prefijo, campo, anclas, reservados):
+    """Detecta IDs inválidos y renumeraciones apoyándose en anclas de contenido."""
+    activos = {elemento.identificador for elemento in anteriores}
+    vistos = set()
+    for pos, elemento in enumerate(elementos, start=1):
+        ruta = f"prd.{campo}[{pos}].identificador"
+        codigo = elemento.identificador
+        if not re.fullmatch(rf"{prefijo}-(?:0[1-9]|[1-9][0-9]+)", codigo):
+            raise ErrorDocumento(f"{ruta} debe tener el formato {prefijo}-01.")
+        if codigo in vistos:
+            raise ErrorDocumento(f"{ruta} repite el ID {codigo}.")
+        if codigo in reservados and codigo not in activos:
+            raise ErrorDocumento(f"{ruta} reutiliza el ID retirado {codigo}.")
+        vistos.add(codigo)
+
+    ids_actuales = {elemento.identificador for elemento in elementos}
+    for anterior in anteriores:
+        coincidencias_completas = [
+            elemento
+            for elemento in elementos
+            if all(
+                _clave(getattr(elemento, atributo))
+                == _clave(getattr(anterior, atributo))
+                for atributo in anclas
+            )
+        ]
+        renumerado = next(
+            (
+                elemento
+                for elemento in coincidencias_completas
+                if elemento.identificador != anterior.identificador
+            ),
+            None,
+        )
+        if renumerado is None and anterior.identificador not in ids_actuales:
+            for atributo in anclas:
+                coincidencias = [
+                    elemento
+                    for elemento in elementos
+                    if _clave(getattr(elemento, atributo))
+                    == _clave(getattr(anterior, atributo))
+                ]
+                if len(coincidencias) == 1:
+                    renumerado = coincidencias[0]
+                    break
+        if renumerado is not None:
+            pos = next(
+                indice
+                for indice, elemento in enumerate(elementos, start=1)
+                if elemento is renumerado
+            )
+            raise ErrorDocumento(
+                f"prd.{campo}[{pos}] cambió de {anterior.identificador} a "
+                f"{renumerado.identificador}. Conserva el ID anterior."
+            )
+
+
+def _resumen_elementos(etiqueta: str, elementos: list[str]) -> str:
+    if not elementos:
+        return ""
+    return f"{etiqueta}: {', '.join(elementos)}"
+
+
+def resumir_cambios_prd(anterior: PRD | None, nuevo: PRD) -> str:
+    """Resume altas, bajas y cambios de contenido por identificador."""
+    if anterior is None:
+        return "Es la primera versión del PRD."
+
+    cambios = []
+    for nombre, antes, despues in (
+        ("casos de uso", anterior.casos_uso, nuevo.casos_uso),
+        ("historias", anterior.historias_usuario, nuevo.historias_usuario),
+    ):
+        mapa_antes = {elemento.identificador: elemento for elemento in antes}
+        mapa_despues = {elemento.identificador: elemento for elemento in despues}
+        anadidos = sorted(mapa_despues.keys() - mapa_antes.keys())
+        eliminados = sorted(mapa_antes.keys() - mapa_despues.keys())
+        modificados = sorted(
+            identificador
+            for identificador in mapa_antes.keys() & mapa_despues.keys()
+            if mapa_antes[identificador].model_dump()
+            != mapa_despues[identificador].model_dump()
+        )
+        cambios.extend(
+            texto
+            for texto in (
+                _resumen_elementos(f"{nombre} añadidos", anadidos),
+                _resumen_elementos(f"{nombre} eliminados", eliminados),
+                _resumen_elementos(f"{nombre} modificados", modificados),
+            )
+            if texto
+        )
+    return "; ".join(cambios) if cambios else "Sin cambios respecto a la versión anterior."
+
+
+def validar_prd(prd: PRD, anterior: PRD | None = None, reservados=()) -> None:
+    _comprobar_campos(prd.model_dump(), "prd")
+    _validar_ids(prd.casos_uso, anterior.casos_uso if anterior else [],
+                 "CU", "casos_uso", ("nombre", "descripcion"), reservados)
+    _validar_ids(prd.historias_usuario, anterior.historias_usuario if anterior else [],
+                 "HU", "historias_usuario", ("titulo", "enunciado"), reservados)
+    casos = {caso.identificador for caso in prd.casos_uso}
+    for historia in prd.historias_usuario:
+        if historia.caso_uso_asociado not in casos:
+            raise ErrorDocumento(
+                f"{historia.identificador}.caso_uso_asociado apunta a un caso inexistente."
+            )
+
+
+def validar_tecnico(documento: DocumentoTecnico, fuentes: list[str]) -> None:
+    if not documento.fuentes:
+        raise ErrorDocumento("El documento técnico no incluye fuentes recuperadas.")
+    _comprobar_campos(documento.model_dump(), "tecnico")
+    disponibles = set(fuentes)
+    for indice, cita in enumerate(documento.fuentes, start=1):
+        if cita.fuente not in disponibles:
+            raise ErrorDocumento(
+                f"tecnico.fuentes[{indice}] contiene referencias que no se recuperaron."
+            )
