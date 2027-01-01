@@ -9,7 +9,7 @@ SpecLab es un asistente conversacional que transforma una idea de software en un
 3. Definir preferencias y restricciones técnicas para la propuesta.
 4. Recuperar fragmentos relevantes del corpus y generar una propuesta técnica con fuentes.
 5. Descargar el PRD y el documento técnico en Markdown, y las historias de usuario en CSV.
-6. Retomar un proyecto en otra sesión cargando esos Markdown y elegir la historia de usuario con la que trabajar.
+6. Retomar un proyecto en otra sesión cargando esos Markdown y consultar una historia de usuario.
 
 ## Cómo usar SpecLab
 
@@ -20,7 +20,7 @@ La aplicación está disponible en [ab-speclab.streamlit.app](https://ab-speclab
 3. Pulsa **Generar PRD** cuando esté disponible.
 4. Si necesitas corregirlo, pulsa **Modificar PRD**, explica el cambio en el chat y vuelve a generar el PRD. La versión anterior permanece disponible hasta que se genere otra válida. **Cancelar edición del PRD** descarta los turnos de esa edición y recupera el estado previo.
 5. Añade las preferencias técnicas en la conversación. Revisa **Decisiones técnicas vigentes** y corrige en el chat las interpretaciones que lo necesiten.
-6. Pulsa **Generar documento técnico**. Si falta el índice, se preparará automáticamente: la creación de embeddings puede tardar y consumir cuota de Google. Revisa las fuentes y descarga los documentos desde el panel de resultados.
+6. Pulsa **Generar documento técnico**. Si falta el índice, se preparará automáticamente: la creación de embeddings puede tardar y consumir cuota de Google. Revisa las fuentes y descarga los documentos con los botones situados antes de las previsualizaciones.
 7. Para exportar las historias, pulsa **Generar CSV de historias** y después descarga el archivo desde el panel de resultados.
 
 ### Retomar un proyecto en otra sesión
@@ -28,9 +28,9 @@ La aplicación está disponible en [ab-speclab.streamlit.app](https://ab-speclab
 No necesitas la API key para cargar los documentos ni para elegir una historia.
 
 1. Abre **Retomar proyecto desde Markdown** en la barra lateral.
-2. Carga el `prd.md` descargado. Si también cargas su `documento-tecnico.md`, la aplicación comprueba que ambos pertenecen al mismo proyecto y que el documento técnico se generó con esa versión del PRD.
+2. Carga un único `prd.md` descargado. Opcionalmente, carga un único `documento-tecnico.md` asociado: la aplicación comprueba que ambos pertenecen al mismo proyecto y que el documento técnico se generó con esa versión del PRD.
 3. Si la sesión ya tiene trabajo, marca **Sustituir el trabajo de esta sesión**. Después pulsa **Cargar proyecto**.
-4. Con solo el PRD, continúa la definición técnica en el chat. Con ambos documentos, elige una historia en **Historia de usuario**; puedes cambiar de historia sin volver a generar los documentos.
+4. Con solo el PRD, continúa la definición técnica en el chat. Con ambos documentos, elige una historia en **Historia de usuario** para consultar sus detalles; puedes cambiar de historia sin volver a generar los documentos. Las acciones posteriores sobre la historia todavía no están implementadas.
 
 Solo se pueden cargar los Markdown descargados con esta versión de SpecLab y sin editar: cada archivo incluye, al final, un comentario con los datos que la aplicación necesita para reconstruirlo. Si se rechaza una carga, se indica el motivo y la sesión actual no cambia. Se recuperan los documentos, las decisiones técnicas y las fuentes usadas, pero no la conversación anterior.
 

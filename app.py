@@ -485,12 +485,16 @@ hay_trabajo = st.session_state.prd is not None or any(
 )
 with st.sidebar.expander("Retomar proyecto desde Markdown", expanded=not hay_trabajo):
     st.caption(
-        "Carga el PRD para continuar con la definición técnica, o el PRD y su "
-        "documento técnico para elegir una historia. No se necesita la API key."
+        "Carga un PRD para continuar con la definición técnica y, opcionalmente, "
+        "un documento técnico asociado para elegir una historia. "
+        "Solo se admite un archivo en cada campo. No se necesita la API key."
     )
-    archivo_prd = st.file_uploader("PRD (.md)", type=["md"], key="subida_prd")
+    archivo_prd = st.file_uploader(
+        "PRD (.md)", type=["md"], accept_multiple_files=False, key="subida_prd"
+    )
     archivo_tecnico = st.file_uploader(
-        "Documento técnico (.md, opcional)", type=["md"], key="subida_tecnico"
+        "Documento técnico (.md, opcional)", type=["md"], accept_multiple_files=False,
+        key="subida_tecnico",
     )
     reemplazar = True
     if hay_trabajo:
@@ -685,6 +689,35 @@ with col_documentos:
 
     st.divider()
     st.subheader("Archivos generados")
+    if st.session_state.prd_markdown and st.session_state.prd_archivo:
+        st.download_button(
+            "Descargar PRD (.md)",
+            data=st.session_state.prd_archivo,
+            file_name="prd.md",
+            mime="text/markdown; charset=utf-8",
+            key="descargar_prd",
+        )
+    if st.session_state.documento_tecnico_markdown and st.session_state.documento_tecnico_archivo:
+        st.download_button(
+            "Descargar documento técnico (.md)",
+            data=st.session_state.documento_tecnico_archivo,
+            file_name="documento-tecnico.md",
+            mime="text/markdown; charset=utf-8",
+            key="descargar_documento_tecnico",
+        )
+    if (
+        st.session_state.prd_markdown
+        and st.session_state.historias_csv
+        and st.session_state.prd.historias_usuario
+    ):
+        st.download_button(
+            "Descargar historias de usuario (.csv)",
+            data=st.session_state.historias_csv,
+            file_name="historias-usuario.csv",
+            mime="text/csv; charset=utf-8",
+            key="descargar_historias_csv",
+        )
+
     if st.session_state.prd_markdown:
         if st.session_state.prd_pendiente:
             st.warning(
@@ -692,22 +725,6 @@ with col_documentos:
                 "versión válida del PRD, que es la que se descarga; vuelve a generarlo."
             )
         st.markdown(st.session_state.prd_markdown)
-        if st.session_state.prd_archivo:
-            st.download_button(
-                "Descargar PRD (.md)",
-                data=st.session_state.prd_archivo,
-                file_name="prd.md",
-                mime="text/markdown; charset=utf-8",
-                key="descargar_prd",
-            )
-        if st.session_state.historias_csv and st.session_state.prd.historias_usuario:
-            st.download_button(
-                "Descargar historias de usuario (.csv)",
-                data=st.session_state.historias_csv,
-                file_name="historias-usuario.csv",
-                mime="text/csv; charset=utf-8",
-                key="descargar_historias_csv",
-            )
     else:
         st.info("El PRD aparecerá aquí cuando lo generes desde la conversación.")
 
@@ -720,14 +737,6 @@ with col_documentos:
                 "si cambia el PRD o las preferencias técnicas."
             )
         st.markdown(st.session_state.documento_tecnico_markdown)
-        if st.session_state.documento_tecnico_archivo:
-            st.download_button(
-                "Descargar documento técnico (.md)",
-                data=st.session_state.documento_tecnico_archivo,
-                file_name="documento-tecnico.md",
-                mime="text/markdown; charset=utf-8",
-                key="descargar_documento_tecnico",
-            )
     else:
         st.info("El documento técnico aparecerá aquí cuando lo generes.")
 

@@ -135,6 +135,66 @@ def subidas(prd, tecnico=None):
 
 
 class SesionTests(unittest.TestCase):
+    def test_subidas_admiten_un_archivo_por_campo(self):
+        with patch("streamlit.file_uploader", return_value=None) as selector:
+            app = AppTest.from_file(str(RUTA_APP), default_timeout=90).run()
+        self.assertFalse(app.exception, app.exception)
+        self.assertEqual(len(selector.call_args_list), 2)
+        self.assertEqual(
+            {llamada.kwargs["key"] for llamada in selector.call_args_list},
+            {"subida_prd", "subida_tecnico"},
+        )
+        self.assertTrue(
+            all(llamada.kwargs["accept_multiple_files"] is False
+                for llamada in selector.call_args_list)
+        )
+
+    def test_descargas_antes_de_las_previsualizaciones(self):
+        app = AppTest.from_file(str(RUTA_APP), default_timeout=90).run()
+        self.assertEqual(list(app.get("download_button")), [])
+
+        app.session_state["prd"] = prd_ejemplo()
+        app.session_state["prd_markdown"] = "Previsualización PRD"
+        app.session_state["prd_archivo"] = "Archivo PRD"
+        app.run()
+        self.assertEqual(
+            [boton.label for boton in app.get("download_button")],
+            ["Descargar PRD (.md)"],
+        )
+        elementos = [elemento.type for elemento in app]
+        self.assertLess(elementos.index("download_button"), next(
+            indice for indice, elemento in enumerate(app)
+            if elemento.type == "markdown" and elemento.value == "Previsualización PRD"
+        ))
+
+        app.session_state["documento_tecnico_markdown"] = "Previsualización técnica"
+        app.session_state["documento_tecnico_archivo"] = "Archivo técnico"
+        app.run()
+        self.assertEqual(
+            [boton.label for boton in app.get("download_button")],
+            ["Descargar PRD (.md)", "Descargar documento técnico (.md)"],
+        )
+        app.session_state["historias_csv"] = "Historias CSV"
+        app.session_state["prd_pendiente"] = True
+        app.session_state["documento_tecnico_pendiente"] = True
+        app.run()
+        self.assertFalse(app.exception, app.exception)
+        elementos = [
+            elemento.label if elemento.type == "download_button" else elemento.value
+            for elemento in app
+            if elemento.type in ("download_button", "markdown")
+        ]
+        prd = elementos.index("Descargar PRD (.md)")
+        tecnico = elementos.index("Descargar documento técnico (.md)")
+        csv = elementos.index("Descargar historias de usuario (.csv)")
+        vista_prd = elementos.index("Previsualización PRD")
+        vista_tecnica = elementos.index("Previsualización técnica")
+        self.assertLess(prd, tecnico)
+        self.assertLess(tecnico, csv)
+        self.assertLess(csv, vista_prd)
+        self.assertLess(vista_prd, vista_tecnica)
+        self.assertEqual(len(app.warning), 2)
+
     def test_reanudar_sin_modelo_y_cambiar_de_historia(self):
         texto_prd, texto_tecnico = archivos()
         app = AppTest.from_file(str(RUTA_APP), default_timeout=90).run()
