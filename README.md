@@ -21,23 +21,27 @@ La aplicación está disponible en [ab-speclab.streamlit.app](https://ab-speclab
 3. Pulsa **Generar PRD** cuando esté disponible.
 4. Si necesitas corregirlo, pulsa **Modificar PRD**, explica el cambio en el chat y vuelve a generar el PRD. La versión anterior permanece disponible hasta que se genere otra válida. **Cancelar edición del PRD** descarta los turnos de esa edición y recupera el estado previo.
 5. Añade las preferencias técnicas en la conversación. Revisa **Decisiones técnicas vigentes** y corrige en el chat las interpretaciones que lo necesiten.
-6. Pulsa **Generar documento técnico**. Si falta el índice, se preparará automáticamente: la creación de embeddings puede tardar y consumir cuota de Google. Revisa las fuentes y descarga los documentos con los botones situados antes de las previsualizaciones.
+6. Pulsa **Generar documento técnico**. Si falta el índice, se preparará automáticamente: la creación de embeddings puede tardar y consumir cuota de Google. Revisa las fuentes y despliega las secciones que quieras consultar. Los botones de descarga están antes de las previsualizaciones.
 7. Para exportar las historias, pulsa **Generar CSV de historias** y después descarga el archivo desde el panel de resultados.
 8. Con el PRD y el documento técnico vigentes, elige una historia: se abrirá automáticamente su entrevista. Responde a las preguntas del chat y pulsa **Generar especificación**. Revisa las secciones y las cuestiones pendientes antes de descargar el Markdown.
 9. Para trabajar con otra historia, selecciónala. Cada historia conserva su propia entrevista y su última especificación válida durante la sesión. Para revisar el documento técnico, usa **Volver a definición técnica**; para regresar a la historia seleccionada, pulsa **Preparar especificación**.
+
+También puedes descargar toda la documentación generada en un ZIP: incluye el PRD, el documento técnico, las especificaciones de todas las historias y el CSV, cuando estén disponibles. Si algún archivo corresponde a una revisión incompatible, se bloquea el ZIP y se indica el motivo; las descargas individuales siguen disponibles.
 
 ### Retomar un proyecto en otra sesión
 
 No necesitas la API key para cargar los documentos ni para elegir una historia.
 
-1. Abre **Retomar proyecto desde Markdown** en la barra lateral.
-2. Carga un único `prd.md` descargado. Opcionalmente, carga un único `documento-tecnico.md` asociado y varias especificaciones, como máximo una por historia. Todas deben corresponder al mismo proyecto y a esas versiones del PRD y del documento técnico.
+1. Abre **Retomar proyecto desde Markdown o ZIP** en la barra lateral.
+2. Selecciona **ZIP** y carga el archivo descargado desde SpecLab; o selecciona **Markdown** y carga un único `prd.md` y, opcionalmente, un único `documento-tecnico.md` y varias especificaciones, como máximo una por historia. Todas deben corresponder al mismo proyecto y a esas versiones del PRD y del documento técnico.
 3. Si la sesión ya tiene trabajo, marca **Sustituir el trabajo de esta sesión**. Después pulsa **Cargar proyecto**.
 4. Con solo el PRD, continúa la definición técnica en el chat. Con ambos documentos, elige una historia para iniciar su entrevista. Si cargas especificaciones, se abre inicialmente la entrevista de la primera; puedes seleccionar otra historia para continuar la suya.
 
 Solo se pueden cargar Markdown compatibles descargados de SpecLab y sin editar: cada archivo incluye, al final, un comentario con los datos necesarios para reconstruirlo. Si se rechaza una carga, se indica el motivo y la sesión actual no cambia. Se recuperan los documentos, las decisiones técnicas y las fuentes usadas. Una especificación incluye además los mensajes válidos de su entrevista hasta la generación: tenlo en cuenta antes de compartirla. No se recuperan las conversaciones de producto y técnica.
 
 Si una entrevista continúa o cambian los documentos de partida, la aplicación avisa de que la especificación necesita revisión y conserva la última versión válida para descargar. La comprobación de estructura no sustituye la revisión de los requisitos y las cuestiones pendientes.
+
+El ZIP contiene esas mismas últimas versiones descargables, no los cambios pendientes ni las conversaciones posteriores. No incluye la API key. Al importarlo se comprueban todos sus documentos y, si alguno falla, no se sustituye la sesión. El límite es de 1.000 archivos y 50 MiB, tanto para el ZIP como para su contenido descomprimido.
 
 La API key se usa para las llamadas a Gemini y a su modelo de embeddings. No la incluyas en el código, en la documentación ni en Git.
 

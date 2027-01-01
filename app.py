@@ -32,14 +32,17 @@ from exportadores import (
     historias_a_csv,
     nombre_archivo_especificacion,
     prd_a_markdown,
+    secciones_markdown,
 )
 from indexador import asegurar_indice
 from persistencia import (
     ErrorCarga,
     ProyectoCargado,
     cargar_proyecto,
+    cargar_proyecto_zip,
     exportar_especificacion,
     exportar_prd,
+    exportar_proyecto_zip,
     exportar_tecnico,
     huella_prd,
     huella_tecnico,
@@ -136,6 +139,7 @@ def aplicar_proyecto(proyecto: ProyectoCargado) -> None:
     estado.proyecto_id = proyecto.proyecto_id
     estado.prd = proyecto.prd
     estado.prd_markdown = prd_a_markdown(proyecto.prd)
+    estado.historias_csv = proyecto.historias_csv
     estado.ids_reservados = set(proyecto.ids_reservados)
     estado.prd_archivo = exportar_prd(
         proyecto.prd, proyecto.proyecto_id, estado.ids_reservados
@@ -193,7 +197,7 @@ def aplicar_proyecto(proyecto: ProyectoCargado) -> None:
             "Puedes continuar la entrevista o seleccionar otra historia."
         )
         preparar_historia(historia_id)
-    estado.mensaje_exito = "Proyecto cargado y validado desde Markdown."
+    estado.mensaje_exito = "Proyecto cargado y validado correctamente."
 
 
 def preparar_historia(identificador: str) -> None:
@@ -241,6 +245,15 @@ def buscar_historia(identificador: str | None):
     if prd is None or identificador is None:
         return None
     return next((h for h in prd.historias_usuario if h.identificador == identificador), None)
+
+
+def previsualizar_documento(markdown: str) -> None:
+    preambulo, secciones = secciones_markdown(markdown)
+    if preambulo.strip():
+        st.markdown(preambulo)
+    for titulo, contenido in secciones:
+        with st.expander(titulo):
+            st.markdown(contenido)
 
 
 def _registrar_error(etapa: str, error: Exception) -> None:
@@ -657,24 +670,32 @@ st.sidebar.caption("Descarga los documentos desde el panel de resultados.")
 hay_trabajo = st.session_state.prd is not None or any(
     mensaje["rol"] == "user" for mensaje in st.session_state.mensajes
 )
-with st.sidebar.expander("Retomar proyecto desde Markdown", expanded=not hay_trabajo):
+with st.sidebar.expander("Retomar proyecto desde Markdown o ZIP", expanded=not hay_trabajo):
     st.caption(
         "Carga un PRD para continuar con la definición técnica y, opcionalmente, "
         "un documento técnico y varias especificaciones asociadas para retomar historias. "
-        "Se admite un PRD, un documento técnico y una especificación por historia. "
-        "No se necesita la API key."
+        "También puedes cargar un ZIP descargado de SpecLab. No se necesita la API key."
     )
-    archivo_prd = st.file_uploader(
-        "PRD (.md)", type=["md"], accept_multiple_files=False, key="subida_prd"
-    )
-    archivo_tecnico = st.file_uploader(
-        "Documento técnico (.md, opcional)", type=["md"], accept_multiple_files=False,
-        key="subida_tecnico",
-    )
-    archivos_especificaciones = st.file_uploader(
-        "Especificaciones (.md, opcional)", type=["md"], accept_multiple_files=True,
-        key="subida_especificacion",
-    )
+    formato_carga = st.radio("Formato del proyecto", ["Markdown", "ZIP"], horizontal=True)
+    archivo_zip = None
+    archivo_prd = None
+    archivo_tecnico = None
+    archivos_especificaciones = []
+    if formato_carga == "ZIP":
+        archivo_zip = st.file_uploader("Proyecto (.zip)", type=["zip"], key="subida_zip")
+    else:
+        st.caption("Se admite un PRD, un documento técnico y una especificación por historia.")
+        archivo_prd = st.file_uploader(
+            "PRD (.md)", type=["md"], accept_multiple_files=False, key="subida_prd"
+        )
+        archivo_tecnico = st.file_uploader(
+            "Documento técnico (.md, opcional)", type=["md"], accept_multiple_files=False,
+            key="subida_tecnico",
+        )
+        archivos_especificaciones = st.file_uploader(
+            "Especificaciones (.md, opcional)", type=["md"], accept_multiple_files=True,
+            key="subida_especificacion",
+        )
     reemplazar = True
     if hay_trabajo:
         reemplazar = st.checkbox(
@@ -683,17 +704,23 @@ with st.sidebar.expander("Retomar proyecto desde Markdown", expanded=not hay_tra
         )
     cargar_pulsado = st.button(
         "Cargar proyecto",
-        disabled=archivo_prd is None or not reemplazar,
+        disabled=(archivo_zip is None if formato_carga == "ZIP" else archivo_prd is None)
+        or not reemplazar,
         use_container_width=True,
     )
 if cargar_pulsado:
     st.session_state.mensaje_exito = None
     try:
-        proyecto_cargado = cargar_proyecto(
-            _texto_subido(archivo_prd),
-            _texto_subido(archivo_tecnico) if archivo_tecnico is not None else None,
-            [_texto_subido(archivo) for archivo in archivos_especificaciones],
-        )
+        if formato_carga == "ZIP" and archivo_zip is not None:
+            proyecto_cargado = cargar_proyecto_zip(archivo_zip.getvalue())
+        elif formato_carga == "Markdown" and archivo_prd is not None:
+            proyecto_cargado = cargar_proyecto(
+                _texto_subido(archivo_prd),
+                _texto_subido(archivo_tecnico) if archivo_tecnico is not None else None,
+                [_texto_subido(archivo) for archivo in archivos_especificaciones],
+            )
+        else:
+            raise ErrorCarga("Selecciona un archivo para cargar el proyecto.")
     except ErrorCarga as error:
         st.session_state.error = (
             f"No se ha cargado el proyecto. {error} La sesión actual no ha cambiado."
@@ -936,13 +963,40 @@ with col_documentos:
             key="descargar_historias_csv",
         )
 
+    if st.session_state.prd_archivo:
+        try:
+            proyecto_zip = exportar_proyecto_zip(
+                st.session_state.prd_archivo,
+                st.session_state.documento_tecnico_archivo,
+                {identificador: datos["archivo"]
+                 for identificador, datos in st.session_state.especificaciones.items()},
+                st.session_state.historias_csv,
+            )
+        except ErrorCarga as error:
+            st.warning(
+                f"No se puede descargar el ZIP: {error} Actualiza los documentos "
+                "incompatibles o recupera las versiones correspondientes."
+            )
+        else:
+            st.download_button(
+                "Descargar toda la documentación (.zip)",
+                data=proyecto_zip,
+                file_name="speclab-proyecto.zip",
+                mime="application/zip",
+                key="descargar_proyecto_zip",
+            )
+            st.caption(
+                "El ZIP contiene las últimas versiones descargables. Los cambios y "
+                "entrevistas posteriores a su generación no se guardan en él."
+            )
+
     if st.session_state.prd_markdown:
         if st.session_state.prd_pendiente:
             st.warning(
                 "Hay cambios de producto pendientes. Se muestra la última "
                 "versión válida del PRD, que es la que se descarga; vuelve a generarlo."
             )
-        st.markdown(st.session_state.prd_markdown)
+        previsualizar_documento(st.session_state.prd_markdown)
     else:
         st.info("El PRD aparecerá aquí cuando lo generes desde la conversación.")
 
@@ -954,13 +1008,12 @@ with col_documentos:
                 "versión válida, que es la que se descarga, y debe regenerarse "
                 "si cambia el PRD o las preferencias técnicas."
             )
-        st.markdown(st.session_state.documento_tecnico_markdown)
+        previsualizar_documento(st.session_state.documento_tecnico_markdown)
     else:
         st.info("El documento técnico aparecerá aquí cuando lo generes.")
 
     if especificacion_actual is not None:
         st.divider()
-        st.subheader(f"Especificación de {elegida}")
         if (
             especificacion_actual["pendiente"]
             or not documentos_vigentes
@@ -972,7 +1025,7 @@ with col_documentos:
                 "Hay cambios pendientes o han cambiado los documentos de partida. "
                 "Se muestra y descarga la última especificación válida; vuelve a generarla."
             )
-        st.markdown(especificacion_actual["markdown"])
+        previsualizar_documento(especificacion_actual["markdown"])
 
     st.subheader("Fuentes recuperadas")
     if st.session_state.fuentes_recuperadas:

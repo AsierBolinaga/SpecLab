@@ -1,6 +1,8 @@
 import logging
+from io import BytesIO
 import unittest
 from unittest.mock import Mock, patch
+from zipfile import ZIP_DEFLATED, ZipFile
 
 from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.runnables import RunnableLambda
@@ -8,8 +10,11 @@ from streamlit.testing.v1 import AppTest
 
 from cadenas import generar_especificacion, responder_conversacion
 from esquemas import BorradorEspecificacion, Especificacion
-from exportadores import nombre_archivo_especificacion
-from persistencia import ErrorCarga, cargar_proyecto, exportar_especificacion
+from exportadores import historias_a_csv, nombre_archivo_especificacion
+from persistencia import (
+    ErrorCarga, cargar_proyecto, cargar_proyecto_zip, exportar_especificacion,
+    exportar_proyecto_zip,
+)
 from test_fase1 import (
     PROYECTO, RUTA_APP, archivos, boton, prd_ejemplo, subidas, tecnico_ejemplo,
 )
@@ -54,6 +59,82 @@ def cargar_app():
 
 
 class EspecificacionTests(unittest.TestCase):
+    def test_zip_recupera_todos_los_documentos_y_entrevistas(self):
+        prd = prd_ejemplo()
+        tecnico = tecnico_ejemplo()
+        textos = {
+            historia.identificador: exportar_especificacion(
+                especificacion(historia), PROYECTO, prd, tecnico,
+                [{"rol": "user", "contenido": f"Entrevista {historia.identificador}"}],
+            )
+            for historia in prd.historias_usuario
+        }
+        csv = historias_a_csv(prd)
+        zip_bytes = exportar_proyecto_zip(*archivos(), textos, csv)
+        with ZipFile(BytesIO(zip_bytes)) as paquete:
+            self.assertEqual(set(paquete.namelist()), {
+                "prd.md", "documento-tecnico.md", "historias-usuario.csv",
+                "001_visualizar_el_contador_spec.md",
+                "003_detectar_desconexiones_spec.md",
+            })
+            self.assertEqual(paquete.read("historias-usuario.csv").decode("utf-8"), csv)
+        proyecto = cargar_proyecto_zip(zip_bytes)
+        self.assertEqual(proyecto.prd, prd)
+        self.assertEqual(proyecto.tecnico.documento, tecnico)
+        self.assertEqual(proyecto.historias_csv, csv)
+        self.assertEqual(set(proyecto.especificaciones), {"HU-01", "HU-03"})
+        self.assertEqual(proyecto.especificaciones["HU-03"].mensajes[0]["contenido"],
+                         "Entrevista HU-03")
+
+        solo_prd = cargar_proyecto_zip(exportar_proyecto_zip(archivos()[0], None, {}))
+        self.assertIsNone(solo_prd.tecnico)
+        self.assertIsNone(solo_prd.historias_csv)
+
+    def test_zip_rechaza_incompatibilidades_y_archivos_invalidos(self):
+        prd = prd_ejemplo()
+        tecnico = tecnico_ejemplo()
+        spec = exportar_especificacion(especificacion(), PROYECTO, prd, tecnico, [])
+        prd_nuevo, tecnico_nuevo = archivos(prd_ejemplo("3 segundos"))
+        with self.assertRaisesRegex(ErrorCarga, "HU-01.*otra revisión del PRD"):
+            exportar_proyecto_zip(prd_nuevo, tecnico_nuevo, {"HU-01": spec})
+        otro_tecnico = tecnico.model_copy(update={"contexto_restricciones": "Nuevo contexto"})
+        spec_antigua = exportar_especificacion(
+            especificacion(), PROYECTO, prd, otro_tecnico, [],
+        )
+        with self.assertRaisesRegex(ErrorCarga, "HU-01.*otra revisión del documento técnico"):
+            exportar_proyecto_zip(*archivos(), {"HU-01": spec_antigua})
+        with self.assertRaisesRegex(ErrorCarga, "CSV"):
+            exportar_proyecto_zip(*archivos(), {}, "CSV incompatible")
+
+        def zip_manual(entradas):
+            salida = BytesIO()
+            with ZipFile(salida, "w", ZIP_DEFLATED) as paquete:
+                for nombre, contenido in entradas:
+                    paquete.writestr(nombre, contenido)
+            return salida.getvalue()
+
+        with self.assertWarns(UserWarning):
+            duplicado = zip_manual([("prd.md", archivos()[0]), ("prd.md", archivos()[0])])
+        casos = [
+            (b"no es zip", "dañado"),
+            (zip_manual([("../prd.md", archivos()[0])]), "no reconocido"),
+            (duplicado, "duplicado"),
+            (zip_manual([("prd.md", b"\xff")]), "UTF-8"),
+            (zip_manual([("documento-tecnico.md", archivos()[1])]), "no contiene prd"),
+            (zip_manual([("prd.md", archivos()[0]), ("historias-usuario.csv", "otro")]), "CSV"),
+            (zip_manual([("prd.md", archivos()[0]), ("documento-tecnico.md", archivos()[1]),
+                         ("001_visualizar_el_contador_spec.md",
+                          spec.replace("Mostrar el contador acordado.", "Editado.", 1))]),
+             "parece editado"),
+        ]
+        for datos, motivo in casos:
+            with self.subTest(motivo=motivo), self.assertRaisesRegex(ErrorCarga, motivo):
+                cargar_proyecto_zip(datos)
+        paquete_comprimido = exportar_proyecto_zip(*archivos(), {})
+        with patch("persistencia._LIMITE_ZIP", len(paquete_comprimido) + 1):
+            with self.assertRaisesRegex(ErrorCarga, "50 MiB"):
+                cargar_proyecto_zip(paquete_comprimido)
+
     def test_cadena_conserva_historia_y_contexto_y_valida_requisitos(self):
         llamadas = []
 
@@ -162,6 +243,62 @@ class EspecificacionTests(unittest.TestCase):
 
 
 class SesionEspecificacionTests(unittest.TestCase):
+    def test_interfaz_carga_zip_y_conserva_sesion_ante_error(self):
+        prd = prd_ejemplo()
+        spec = exportar_especificacion(
+            especificacion(), PROYECTO, prd, tecnico_ejemplo(),
+            [{"rol": "user", "contenido": "Aclaración de la historia"}],
+        )
+        datos_zip = exportar_proyecto_zip(
+            *archivos(), {"HU-01": spec}, historias_a_csv(prd),
+        )
+
+        class ArchivoZip:
+            def __init__(self, contenido):
+                self.contenido = contenido
+
+            def getvalue(self):
+                return self.contenido
+
+        subido = ArchivoZip(datos_zip)
+        app = AppTest.from_file(str(RUTA_APP), default_timeout=90).run()
+        with patch(
+            "streamlit.file_uploader",
+            side_effect=lambda *args, key, **kwargs: (
+                subido if key == "subida_zip" else [] if key == "subida_especificacion" else None
+            ),
+        ):
+            app.radio[0].set_value("ZIP").run()
+            boton(app, "Cargar proyecto").click().run()
+            self.assertFalse(app.exception, app.exception)
+            self.assertEqual(app.session_state["proyecto_id"], PROYECTO)
+            self.assertEqual(app.session_state["historia_activa"], "HU-01")
+            self.assertEqual(app.session_state["historias_csv"], historias_a_csv(prd))
+            self.assertTrue(any(m.value == "Aclaración de la historia" for m in app.markdown))
+            self.assertIn("Requisitos funcionales", {e.label for e in app.expander})
+            self.assertIn("Descargar toda la documentación (.zip)",
+                          [b.label for b in app.get("download_button")])
+
+            subido.contenido = b"archivo invalido"
+            app.checkbox[0].check().run()
+            boton(app, "Cargar proyecto").click().run()
+        self.assertIn("ZIP está dañado", app.session_state["error"])
+        self.assertEqual(app.session_state["proyecto_id"], PROYECTO)
+        self.assertEqual(app.session_state["especificaciones"]["HU-01"]["archivo"], spec)
+        nuevo_prd = prd_ejemplo("3 segundos")
+        app.session_state["prd"] = nuevo_prd
+        app.session_state["prd_archivo"], app.session_state["documento_tecnico_archivo"] = (
+            archivos(nuevo_prd)
+        )
+        app.session_state["historias_csv"] = historias_a_csv(nuevo_prd)
+        app.run()
+        self.assertNotIn("Descargar toda la documentación (.zip)",
+                         [b.label for b in app.get("download_button")])
+        self.assertTrue(any("HU-01" in w.value and "otra revisión del PRD" in w.value
+                            for w in app.warning))
+        self.assertIn("Descargar especificación (.md)",
+                      [b.label for b in app.get("download_button")])
+
     def test_seleccionar_historia_inicia_entrevista_con_su_contexto(self):
         app = cargar_app()
         app.selectbox(key="historia_seleccionada").set_value("HU-01").run()

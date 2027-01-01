@@ -9,6 +9,7 @@ from langchain_google_genai import ChatGoogleGenerativeAI
 from streamlit.testing.v1 import AppTest
 
 from esquemas import DocumentoTecnico, PRD
+from exportadores import historias_a_csv, secciones_markdown
 from persistencia import (
     ErrorCarga,
     cargar_proyecto,
@@ -69,6 +70,18 @@ def archivos(prd=None, proyecto=PROYECTO, prd_tecnico=None):
 
 
 class FormatoTests(unittest.TestCase):
+    def test_previsualizacion_no_separa_encabezados_en_bloques_de_codigo(self):
+        markdown = (
+            "# PRD\n\n## Introducción\n\nTexto.\n\n```md\n## No es sección\n```\n\n"
+            "## Historias de usuario\n\n### HU-01\n\nHistoria.\n"
+        )
+        preambulo, secciones = secciones_markdown(markdown)
+        self.assertEqual(preambulo, "# PRD\n\n")
+        self.assertEqual([titulo for titulo, _ in secciones],
+                         ["Introducción", "Historias de usuario"])
+        self.assertIn("## No es sección", secciones[0][1])
+        self.assertIn("### HU-01", secciones[1][1])
+
     def test_ida_y_vuelta_conserva_todos_los_campos(self):
         texto_prd, texto_tecnico = archivos()
         # Simula guardarlo en Windows: BOM retirado por la app y finales CRLF.
@@ -164,11 +177,11 @@ class SesionTests(unittest.TestCase):
 
         app.session_state["prd"] = prd_ejemplo()
         app.session_state["prd_markdown"] = "Previsualización PRD"
-        app.session_state["prd_archivo"] = "Archivo PRD"
+        app.session_state["prd_archivo"] = archivos()[0]
         app.run()
         self.assertEqual(
             [boton.label for boton in app.get("download_button")],
-            ["Descargar PRD (.md)"],
+            ["Descargar PRD (.md)", "Descargar toda la documentación (.zip)"],
         )
         elementos = [elemento.type for elemento in app]
         self.assertLess(elementos.index("download_button"), next(
@@ -177,13 +190,14 @@ class SesionTests(unittest.TestCase):
         ))
 
         app.session_state["documento_tecnico_markdown"] = "Previsualización técnica"
-        app.session_state["documento_tecnico_archivo"] = "Archivo técnico"
+        app.session_state["documento_tecnico_archivo"] = archivos()[1]
         app.run()
         self.assertEqual(
             [boton.label for boton in app.get("download_button")],
-            ["Descargar PRD (.md)", "Descargar documento técnico (.md)"],
+            ["Descargar PRD (.md)", "Descargar documento técnico (.md)",
+             "Descargar toda la documentación (.zip)"],
         )
-        app.session_state["historias_csv"] = "Historias CSV"
+        app.session_state["historias_csv"] = historias_a_csv(prd_ejemplo())
         app.session_state["prd_pendiente"] = True
         app.session_state["documento_tecnico_pendiente"] = True
         app.run()
@@ -222,6 +236,10 @@ class SesionTests(unittest.TestCase):
         self.assertEqual(estado["decisiones_tecnicas"], DECISIONES)
         self.assertEqual(estado["prd_archivo"], texto_prd)
         self.assertEqual(estado["documento_tecnico_archivo"], texto_tecnico)
+        secciones = {expander.label for expander in app.expander}
+        self.assertIn("Introducción", secciones)
+        self.assertIn("Historias de usuario", secciones)
+        self.assertIn("Tecnologías seleccionadas", secciones)
 
         selector = app.selectbox(key="historia_seleccionada")
         self.assertEqual(selector.options, ["HU-01 — Visualizar el contador",

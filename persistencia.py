@@ -7,15 +7,24 @@ cargar, el texto visible debe coincidir con el que generan esos datos.
 
 from dataclasses import dataclass, field
 import hashlib
+from io import BytesIO
 import json
 import re
 from typing import Literal
+import zipfile
+import zlib
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from entrevista import normalizar_tema
 from esquemas import DocumentoTecnico, Especificacion, EstadoDecision, PRD
-from exportadores import documento_tecnico_a_markdown, especificacion_a_markdown, prd_a_markdown
+from exportadores import (
+    documento_tecnico_a_markdown,
+    especificacion_a_markdown,
+    historias_a_csv,
+    nombre_archivo_especificacion,
+    prd_a_markdown,
+)
 from validacion import ErrorDocumento, ids_prd, validar_especificacion, validar_prd, validar_tecnico
 
 FORMATO = "speclab"
@@ -25,6 +34,9 @@ _FIN = "-->"
 _PATRON_ID = re.compile(r"(?:CU|HU)-(?:0[1-9]|[1-9][0-9]+)")
 _NOMBRES = {"prd": "un PRD", "tecnico": "un documento técnico",
             "especificacion": "una especificación"}
+_LIMITE_ZIP = 50 * 1024 * 1024
+_MAX_ARCHIVOS_ZIP = 1000
+_PATRON_SPEC_ZIP = re.compile(r"[0-9]{3,}_[a-z0-9_]+_spec\.md")
 
 
 class ErrorCarga(ValueError):
@@ -108,6 +120,7 @@ class ProyectoCargado:
     ids_reservados: set[str]
     tecnico: TecnicoCargado | None
     especificaciones: dict[str, EspecificacionCargada] = field(default_factory=dict)
+    historias_csv: str | None = None
 
 
 def _huella_modelo(modelo: BaseModel) -> str:
@@ -355,4 +368,97 @@ def cargar_proyecto(
             documento=especificacion.especificacion,
             mensajes=[mensaje.model_dump() for mensaje in especificacion.mensajes],
         )
+    return proyecto
+
+
+def exportar_proyecto_zip(
+    texto_prd: str,
+    texto_tecnico: str | None,
+    especificaciones: dict[str, str],
+    historias_csv: str | None = None,
+) -> bytes:
+    """Crea un ZIP solo cuando todos sus documentos pueden recuperarse juntos."""
+    try:
+        proyecto = cargar_proyecto(texto_prd, texto_tecnico, list(especificaciones.values()))
+    except ErrorCarga as error:
+        coincidencia = re.match(r"Especificación (\d+):", str(error))
+        if coincidencia:
+            indice = int(coincidencia.group(1)) - 1
+            historia = list(especificaciones)[indice]
+            raise ErrorCarga(f"{historia}: {error}") from None
+        raise
+
+    if list(especificaciones) != list(proyecto.especificaciones):
+        raise ErrorCarga("Las especificaciones no coinciden con sus historias.")
+    if historias_csv is not None and historias_csv != historias_a_csv(proyecto.prd):
+        raise ErrorCarga("El CSV de historias no corresponde al PRD actual.")
+
+    archivos = {"prd.md": texto_prd}
+    if texto_tecnico is not None:
+        archivos["documento-tecnico.md"] = texto_tecnico
+    for (identificador, texto), cargada in zip(
+        especificaciones.items(), proyecto.especificaciones.values()
+    ):
+        nombre = nombre_archivo_especificacion(cargada.documento.historia)
+        if nombre in archivos:
+            raise ErrorCarga(f"El nombre del archivo de {identificador} está duplicado.")
+        archivos[nombre] = texto
+    if historias_csv is not None:
+        archivos["historias-usuario.csv"] = historias_csv
+
+    contenidos = {nombre: texto.encode("utf-8") for nombre, texto in archivos.items()}
+    if len(contenidos) > _MAX_ARCHIVOS_ZIP or sum(map(len, contenidos.values())) > _LIMITE_ZIP:
+        raise ErrorCarga("Los documentos superan el límite del ZIP: 1000 archivos y 50 MiB.")
+    salida = BytesIO()
+    with zipfile.ZipFile(salida, "w", compression=zipfile.ZIP_DEFLATED) as paquete:
+        for nombre, contenido in contenidos.items():
+            paquete.writestr(nombre, contenido)
+    if salida.tell() > _LIMITE_ZIP:
+        raise ErrorCarga("El ZIP supera el límite de 50 MiB.")
+    return salida.getvalue()
+
+
+def cargar_proyecto_zip(contenido: bytes) -> ProyectoCargado:
+    """Lee un ZIP de SpecLab en memoria y valida todo antes de devolver el proyecto."""
+    if len(contenido) > _LIMITE_ZIP:
+        raise ErrorCarga("El ZIP supera el límite de 50 MiB.")
+    archivos: dict[str, str] = {}
+    try:
+        with zipfile.ZipFile(BytesIO(contenido)) as paquete:
+            entradas = paquete.infolist()
+            if len(entradas) > _MAX_ARCHIVOS_ZIP:
+                raise ErrorCarga("El ZIP contiene más de 1000 archivos.")
+            if sum(entrada.file_size for entrada in entradas) > _LIMITE_ZIP:
+                raise ErrorCarga("Los documentos del ZIP superan 50 MiB sin comprimir.")
+            for entrada in entradas:
+                nombre = entrada.filename
+                if nombre in archivos:
+                    raise ErrorCarga(f"El ZIP contiene un archivo duplicado: {nombre}.")
+                if (
+                    nombre not in {"prd.md", "documento-tecnico.md", "historias-usuario.csv"}
+                    and not _PATRON_SPEC_ZIP.fullmatch(nombre)
+                ):
+                    raise ErrorCarga(f"El ZIP contiene un archivo no reconocido: {nombre}.")
+                if entrada.flag_bits & 1:
+                    raise ErrorCarga(f"El archivo {nombre} está cifrado.")
+                archivos[nombre] = paquete.read(entrada).decode("utf-8-sig")
+    except (zipfile.BadZipFile, EOFError, RuntimeError, NotImplementedError, zlib.error):
+        raise ErrorCarga("El ZIP está dañado o utiliza una compresión no admitida.") from None
+    except UnicodeDecodeError:
+        raise ErrorCarga("Los documentos del ZIP deben estar codificados en UTF-8.") from None
+
+    if "prd.md" not in archivos:
+        raise ErrorCarga("El ZIP no contiene prd.md.")
+    nombres_spec = [nombre for nombre in archivos if _PATRON_SPEC_ZIP.fullmatch(nombre)]
+    proyecto = cargar_proyecto(
+        archivos["prd.md"], archivos.get("documento-tecnico.md"),
+        [archivos[nombre] for nombre in nombres_spec],
+    )
+    for nombre, cargada in zip(nombres_spec, proyecto.especificaciones.values()):
+        if nombre != nombre_archivo_especificacion(cargada.documento.historia):
+            raise ErrorCarga(f"El nombre {nombre} no corresponde a su historia.")
+    csv = archivos.get("historias-usuario.csv")
+    if csv is not None and csv != historias_a_csv(proyecto.prd):
+        raise ErrorCarga("El CSV de historias no corresponde al PRD del ZIP.")
+    proyecto.historias_csv = csv
     return proyecto

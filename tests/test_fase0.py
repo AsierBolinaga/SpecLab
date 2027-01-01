@@ -300,7 +300,8 @@ class SesionTests(unittest.TestCase):
         self.assertEqual(app.session_state["documento_tecnico"], propuesta())
         self.assertEqual(app.session_state["fuentes_recuperadas"][0]["source"], "web.md")
         self.assertEqual({boton.label for boton in app.get("download_button")},
-                         {"Descargar PRD (.md)", "Descargar documento técnico (.md)"})
+                         {"Descargar PRD (.md)", "Descargar documento técnico (.md)",
+                          "Descargar toda la documentación (.zip)"})
         # Fase 1: lo que se descarga tras generar se puede volver a cargar.
         proyecto = cargar_proyecto(app.session_state["prd_archivo"],
                                    app.session_state["documento_tecnico_archivo"])

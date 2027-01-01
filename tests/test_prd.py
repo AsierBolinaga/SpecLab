@@ -175,7 +175,7 @@ class PRDTests(unittest.TestCase):
             self.assertIsNone(app.session_state["historias_csv"])
             self.assertEqual(
                 {boton.label for boton in app.get("download_button")},
-                {"Descargar PRD (.md)"},
+                {"Descargar PRD (.md)", "Descargar toda la documentación (.zip)"},
             )
             boton_csv = next(
                 boton for boton in app.button
@@ -193,6 +193,7 @@ class PRDTests(unittest.TestCase):
                 {
                     "Descargar PRD (.md)",
                     "Descargar historias de usuario (.csv)",
+                    "Descargar toda la documentación (.zip)",
                 },
             )
             self.assertEqual(app.session_state["fase"], "tecnico")

@@ -5,7 +5,29 @@ from io import StringIO
 import re
 import unicodedata
 
+from markdown_it import MarkdownIt
+
 from esquemas import DocumentoTecnico, Especificacion, PRD
+
+
+def secciones_markdown(markdown: str) -> tuple[str, list[tuple[str, str]]]:
+    """Separa los encabezados de nivel 2 sin dividir bloques de código o comentarios."""
+    lineas = markdown.splitlines(keepends=True)
+    tokens = MarkdownIt("commonmark").parse(markdown)
+    encabezados = [
+        (token.map, tokens[indice + 1].content)
+        for indice, token in enumerate(tokens)
+        if token.type == "heading_open" and token.tag == "h2"
+        and token.level == 0 and token.map is not None
+    ]
+    if not encabezados:
+        return markdown, []
+    preambulo = "".join(lineas[:encabezados[0][0][0]])
+    secciones = []
+    for indice, (posicion, titulo) in enumerate(encabezados):
+        fin = encabezados[indice + 1][0][0] if indice + 1 < len(encabezados) else len(lineas)
+        secciones.append((titulo, "".join(lineas[posicion[1]:fin])))
+    return preambulo, secciones
 
 
 def _celda_tabla(valor: str) -> str:
