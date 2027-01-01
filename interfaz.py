@@ -3,8 +3,11 @@
 import streamlit as st
 
 from estado import aplicar_proyecto
-from exportadores import nombre_archivo_especificacion, nombre_archivo_proyecto, secciones_markdown
-from flujo import cambiar_historia, documentos_base_vigentes, preparar_historia
+from exportadores import nombre_archivo_especificacion, prefijo_proyecto, secciones_markdown
+from flujo import (
+    aceptar_revision_especificacion, cambiar_historia, documentos_base_vigentes,
+    preparar_historia, revision_especificacion_vigente,
+)
 from persistencia import (
     ErrorCarga, cargar_proyecto, cargar_proyecto_zip, exportar_proyecto_zip,
     huella_prd, huella_tecnico,
@@ -27,7 +30,13 @@ def previsualizar_documento(markdown: str) -> None:
             st.markdown(contenido)
 
 
+def _desconfirmar_carga() -> None:
+    st.session_state.confirmar_reemplazo = False
+
+
 def mostrar_carga() -> None:
+    if st.session_state.pop("reiniciar_confirmacion_carga", False):
+        _desconfirmar_carga()
     hay_trabajo = st.session_state.prd is not None or any(
         mensaje["rol"] == "user" for mensaje in st.session_state.mensajes
     )
@@ -37,30 +46,38 @@ def mostrar_carga() -> None:
             "un documento técnico y varias especificaciones asociadas para retomar historias. "
             "También puedes cargar un ZIP descargado de SpecLab. No se necesita la API key."
         )
-        formato_carga = st.radio("Formato del proyecto", ["Markdown", "ZIP"], horizontal=True)
+        formato_carga = st.radio(
+            "Formato del proyecto", ["Markdown", "ZIP"], horizontal=True,
+            on_change=_desconfirmar_carga,
+        )
         archivo_zip = None
         archivo_prd = None
         archivo_tecnico = None
         archivos_especificaciones = []
         if formato_carga == "ZIP":
-            archivo_zip = st.file_uploader("Proyecto (.zip)", type=["zip"], key="subida_zip")
+            archivo_zip = st.file_uploader(
+                "Proyecto (.zip)", type=["zip"], key="subida_zip",
+                on_change=_desconfirmar_carga,
+            )
         else:
             st.caption("Se admite un PRD, un documento técnico y una especificación por historia.")
             archivo_prd = st.file_uploader(
-                "PRD (.md)", type=["md"], accept_multiple_files=False, key="subida_prd"
+                "PRD (.md)", type=["md"], accept_multiple_files=False, key="subida_prd",
+                on_change=_desconfirmar_carga,
             )
             archivo_tecnico = st.file_uploader(
                 "Documento técnico (.md, opcional)", type=["md"], accept_multiple_files=False,
-                key="subida_tecnico",
+                key="subida_tecnico", on_change=_desconfirmar_carga,
             )
             archivos_especificaciones = st.file_uploader(
                 "Especificaciones (.md, opcional)", type=["md"], accept_multiple_files=True,
-                key="subida_especificacion",
+                key="subida_especificacion", on_change=_desconfirmar_carga,
             )
         reemplazar = True
         if hay_trabajo:
             reemplazar = st.checkbox(
                 "Sustituir el trabajo de esta sesión",
+                key="confirmar_reemplazo",
                 help="La conversación y los documentos actuales, incluidas las especificaciones "
                      "archivadas, se perderán si no los has descargado.",
             )
@@ -89,6 +106,7 @@ def mostrar_carga() -> None:
             )
         else:
             aplicar_proyecto(proyecto_cargado)
+            st.session_state.reiniciar_confirmacion_carga = True
         st.rerun()
 
 
@@ -96,7 +114,7 @@ def mostrar_resultados(nombre_valido: bool) -> None:
     def nombre_descarga(archivo: str) -> str | None:
         if not nombre_valido:
             return None
-        return nombre_archivo_proyecto(st.session_state.nombre_proyecto, archivo)
+        return archivo
 
     st.subheader("Historia de usuario")
     documentos_vigentes = documentos_base_vigentes()
@@ -146,6 +164,24 @@ def mostrar_resultados(nombre_valido: bool) -> None:
     st.divider()
     st.subheader("Archivos generados")
     especificacion_actual = st.session_state.especificaciones.get(elegida)
+    revision = st.session_state.especificaciones_en_revision.get(elegida)
+    if revision is not None:
+        st.warning(
+            "Revisa si los identificadores siguen representando los mismos requisitos. "
+            "La especificación anterior se conserva hasta que aceptes."
+        )
+        for identificador, antes, despues in revision["cambios"]:
+            st.markdown(f"**{identificador}**\n\nAntes: {antes}\n\nAhora: {despues}")
+        vigente = revision_especificacion_vigente(elegida)
+        if not vigente:
+            st.warning("La revisión ha quedado desactualizada. Descártala y vuelve a generar.")
+        if st.button("Aceptar cambios de requisitos", disabled=not vigente):
+            aceptar_revision_especificacion(elegida)
+            st.rerun()
+        if st.button("Descartar revisión"):
+            st.session_state.especificaciones_en_revision.pop(elegida)
+            st.session_state.mensaje_exito = "Se conserva la especificación anterior."
+            st.rerun()
     if st.session_state.prd_markdown and st.session_state.prd_archivo:
         st.download_button(
             "Descargar PRD (.md)",
@@ -159,7 +195,7 @@ def mostrar_resultados(nombre_valido: bool) -> None:
         st.download_button(
             "Descargar documento técnico (.md)",
             data=st.session_state.documento_tecnico_archivo,
-            file_name=nombre_descarga("documento-tecnico.md"),
+            file_name=nombre_descarga("documento técnico.md"),
             mime="text/markdown; charset=utf-8",
             key="descargar_documento_tecnico",
             disabled=not nombre_valido,
@@ -207,7 +243,8 @@ def mostrar_resultados(nombre_valido: bool) -> None:
             st.download_button(
                 "Descargar toda la documentación (.zip)",
                 data=proyecto_zip,
-                file_name=nombre_descarga("proyecto.zip"),
+                file_name=(f"{prefijo_proyecto(st.session_state.nombre_proyecto)}.zip"
+                           if nombre_valido else None),
                 mime="application/zip",
                 key="descargar_proyecto_zip",
                 disabled=not nombre_valido,
@@ -259,6 +296,11 @@ def mostrar_resultados(nombre_valido: bool) -> None:
 
     if especificacion_actual is not None:
         st.divider()
+        if not especificacion_actual["documento"].casos_limite:
+            st.warning(
+                "No se han concretado casos límite. Revísalos en la entrevista "
+                "y vuelve a generar la especificación si corresponde."
+            )
         if (
             especificacion_actual["pendiente"]
             or not documentos_vigentes

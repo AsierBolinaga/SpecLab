@@ -54,7 +54,8 @@ CONVERSACION_ESPECIFICACION_PROMPT = ChatPromptTemplate.from_messages([
      "La especificación anterior es solo una referencia para las correcciones y no "
      "equivale a decisiones confirmadas. El PRD vigente tiene prioridad. "
      "No generes un plan ni tareas. Si hay suficiente información, indica que puede "
-     "pulsar «Generar especificación». " + REQUISITOS_MEDIBLES),
+     "pulsar «Generar especificación». Pregunta por los casos límite relevantes "
+     "y deja constancia de los que aún no estén concretados. " + REQUISITOS_MEDIBLES),
     ("human", "PRD:\n{prd}\n\nDocumento técnico:\n{tecnico}\n\n"
      "Historia seleccionada:\n{historia}\n\nEspecificación anterior:\n{anterior}"),
     MessagesPlaceholder("historial"),
@@ -71,10 +72,13 @@ ESPECIFICACION_PROMPT = ChatPromptTemplate.from_messages([
      "Usa la especificación anterior como referencia para las correcciones, conserva "
      "su contenido compatible no modificado y no la trates como decisión confirmada. "
      "Incluye alcance, escenarios, requisitos verificables RF-001, RF-002, etc., "
+     "Conserva el identificador de cada requisito existente, no renumeres ni "
+     "reutilices los identificadores retirados y asigna uno nuevo a cada alta. "
      "criterios dado/cuando/entonces y casos límite relevantes. Usa listas vacías "
      "cuando no haya elementos opcionales. " + REQUISITOS_MEDIBLES),
     ("human", "PRD:\n{prd}\n\nDocumento técnico:\n{tecnico}\n\n"
-     "Historia seleccionada:\n{historia}\n\nEspecificación anterior:\n{anterior}"),
+     "Historia seleccionada:\n{historia}\n\nEspecificación anterior:\n{anterior}\n\n"
+     "Identificadores de requisitos retirados: {ids_retirados}"),
     MessagesPlaceholder("historial"),
     ("human", "Genera la especificación con la información disponible."),
 ])

@@ -179,7 +179,7 @@ def especificacion_a_markdown(especificacion: Especificacion) -> str:
         "",
         "## Casos límite",
         "",
-        *(f"- {item}" for item in especificacion.casos_limite or ["Ninguno identificado."]),
+        *(f"- {item}" for item in especificacion.casos_limite or ["Pendientes de concretar."]),
         "",
         "## Supuestos y cuestiones pendientes",
         "",

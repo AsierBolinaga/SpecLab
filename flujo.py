@@ -25,7 +25,10 @@ from exportadores import documento_tecnico_a_markdown, especificacion_a_markdown
 from persistencia import (
     exportar_especificacion, exportar_prd, exportar_tecnico, huella_prd, huella_tecnico,
 )
-from validacion import ErrorDocumento, ids_prd, resumir_cambios_prd
+from validacion import (
+    ErrorDocumento, cambios_ambiguos_requisitos, ids_prd, resumir_cambios_prd,
+    validar_especificacion,
+)
 
 logger = logging.getLogger("speclab")
 
@@ -56,7 +59,7 @@ def preparar_historia(identificador: str) -> None:
             "rol": "assistant",
             "contenido": (
                 f"Vamos a concretar la historia {identificador}. "
-                "¿Qué debe incluir y qué debería quedar fuera de su alcance?"
+                "¿Qué debe incluir, qué queda fuera y qué casos límite deben contemplarse?"
             ),
             "fase": "especificacion",
             "historia": identificador,
@@ -97,6 +100,46 @@ def archivar_especificaciones_retiradas(nuevo_prd: PRD) -> None:
             st.session_state.especificaciones_archivadas[identificador] = (
                 st.session_state.especificaciones.pop(identificador)
             )
+    for identificador in list(st.session_state.especificaciones_en_revision):
+        if identificador not in historias_vigentes:
+            st.session_state.especificaciones_en_revision.pop(identificador)
+
+
+def mensajes_especificacion(identificador: str) -> list[dict]:
+    return [
+        {"rol": mensaje["rol"], "contenido": mensaje["contenido"]}
+        for mensaje in st.session_state.mensajes
+        if mensaje["fase"] == "especificacion"
+        and mensaje.get("historia") == identificador
+        and not mensaje.get("fallido")
+    ]
+
+
+def revision_especificacion_vigente(identificador: str) -> bool:
+    revision = st.session_state.especificaciones_en_revision.get(identificador)
+    anterior = st.session_state.especificaciones.get(identificador)
+    if revision is None or anterior is None or not documentos_base_vigentes():
+        return False
+    return bool(
+        revision["archivo_anterior"] == anterior["archivo"]
+        and revision["prd_revision"] == huella_prd(st.session_state.prd)
+        and revision["tecnico_revision"] == huella_tecnico(st.session_state.documento_tecnico)
+        and revision["mensajes"] == mensajes_especificacion(identificador)
+        and not any(
+            mensaje.get("pendiente_reenvio") and mensaje.get("historia") == identificador
+            for mensaje in st.session_state.mensajes
+        )
+    )
+
+
+def aceptar_revision_especificacion(identificador: str) -> None:
+    if not revision_especificacion_vigente(identificador):
+        st.session_state.error = "La revisión ya no está vigente. Descártala y vuelve a generar."
+        return
+    revision = st.session_state.especificaciones_en_revision.pop(identificador)
+    st.session_state.especificaciones[identificador] = revision["datos"]
+    st.session_state.error = None
+    st.session_state.mensaje_exito = f"Especificación de {identificador} revisada y aceptada."
 
 
 def _registrar_error(etapa: str, error: Exception) -> None:
@@ -295,14 +338,15 @@ def generar_tecnico_sesion(llm, api_key: str, k: int) -> None:
 def generar_especificacion_sesion(llm, historia_activa: PRD.HistoriaUsuario) -> None:
     st.session_state.error = None
     st.session_state.mensaje_exito = None
-    mensajes_historia = [
-        {"rol": mensaje["rol"], "contenido": mensaje["contenido"]}
-        for mensaje in st.session_state.mensajes
-        if mensaje["fase"] == "especificacion"
-        and mensaje.get("historia") == historia_activa.identificador
-        and not mensaje.get("fallido")
-    ]
+    mensajes_historia = mensajes_especificacion(historia_activa.identificador)
     version_anterior = st.session_state.especificaciones.get(historia_activa.identificador)
+    documento_anterior = version_anterior["documento"] if version_anterior else None
+    ids_anteriores = (
+        {r.identificador for r in documento_anterior.requisitos_funcionales}
+        if documento_anterior else set()
+    )
+    reservados = set(version_anterior.get("ids_reservados", ())) if version_anterior else set()
+    reservados.update(ids_anteriores)
     try:
         with st.spinner("Generando y validando la especificación..."):
             especificacion = cadenas.generar_especificacion(
@@ -312,11 +356,16 @@ def generar_especificacion_sesion(llm, historia_activa: PRD.HistoriaUsuario) -> 
                 convertir_historial(mensajes_historia),
                 llm,
                 anterior=version_anterior["markdown"] if version_anterior else "",
+                ids_retirados=reservados - ids_anteriores,
             )
+            validar_especificacion(
+                especificacion, historia_activa, anterior=documento_anterior, reservados=reservados,
+            )
+            reservados.update(r.identificador for r in especificacion.requisitos_funcionales)
             markdown = especificacion_a_markdown(especificacion)
             archivo = exportar_especificacion(
                 especificacion, st.session_state.proyecto_id, st.session_state.prd,
-                st.session_state.documento_tecnico, mensajes_historia,
+                st.session_state.documento_tecnico, mensajes_historia, ids_reservados=reservados,
             )
     except (
         ChatGoogleGenerativeAIError,
@@ -336,15 +385,34 @@ def generar_especificacion_sesion(llm, historia_activa: PRD.HistoriaUsuario) -> 
             "Se conserva la versión válida anterior, si existía."
         )
     else:
-        st.session_state.especificaciones[historia_activa.identificador] = {
+        datos = {
             "documento": especificacion,
             "markdown": markdown,
             "archivo": archivo,
+            "ids_reservados": reservados,
             "prd_revision": huella_prd(st.session_state.prd),
             "tecnico_revision": huella_tecnico(st.session_state.documento_tecnico),
             "pendiente": False,
         }
-        st.session_state.mensaje_exito = (
-            f"Especificación de {historia_activa.identificador} generada y validada."
+        cambios = (
+            cambios_ambiguos_requisitos(documento_anterior, especificacion)
+            if documento_anterior else []
         )
+        if cambios:
+            st.session_state.especificaciones_en_revision[historia_activa.identificador] = {
+                "datos": datos,
+                "cambios": cambios,
+                "mensajes": mensajes_historia,
+                "archivo_anterior": version_anterior["archivo"],
+                "prd_revision": datos["prd_revision"],
+                "tecnico_revision": datos["tecnico_revision"],
+            }
+            st.session_state.mensaje_exito = (
+                "Revisa los cambios de identificadores antes de publicar la especificación."
+            )
+        else:
+            st.session_state.especificaciones[historia_activa.identificador] = datos
+            st.session_state.mensaje_exito = (
+                f"Especificación de {historia_activa.identificador} generada y validada."
+            )
     st.rerun()

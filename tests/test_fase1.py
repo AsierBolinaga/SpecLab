@@ -256,10 +256,10 @@ class SesionTests(unittest.TestCase):
         self.assertFalse(any(b.proto.disabled for b in app.get("download_button")))
         nombres = {llamada.kwargs["key"]: llamada.kwargs["file_name"]
                    for llamada in descargas.call_args_list}
-        self.assertEqual(nombres["descargar_prd"], "contador_nandu_prd.md")
+        self.assertEqual(nombres["descargar_prd"], "prd.md")
         self.assertEqual(nombres["descargar_documento_tecnico"],
-                         "contador_nandu_documento-tecnico.md")
-        self.assertEqual(nombres["descargar_proyecto_zip"], "contador_nandu_proyecto.zip")
+                         "documento técnico.md")
+        self.assertEqual(nombres["descargar_proyecto_zip"], "contador_nandu.zip")
         self.assertEqual(cargar_proyecto(app.session_state["prd_archivo"]).nombre_proyecto,
                          "Contador Ñandú")
         self.assertEqual(app.session_state["proyecto_id"], PROYECTO)
@@ -370,6 +370,33 @@ class SesionTests(unittest.TestCase):
         self.assertIn("no es compatible con esta versión de SpecLab", app.session_state["error"])
         self.assertEqual(app.session_state["proyecto_id"], "actual")
         self.assertEqual(app.session_state["prd"], prd_ejemplo())
+
+    def test_confirmacion_se_reinicia_tras_cargar_y_al_cambiar_archivos(self):
+        app = AppTest.from_file(str(RUTA_APP), default_timeout=90).run()
+        with subidas(*archivos()):
+            app.run()
+            boton(app, "Cargar proyecto").click().run()
+            app.checkbox[0].check().run()
+            boton(app, "Cargar proyecto").click().run()
+            self.assertFalse(app.checkbox[0].value)
+            self.assertTrue(boton(app, "Cargar proyecto").disabled)
+
+        callbacks = {}
+        cambio = False
+        def selector(*args, key, on_change=None, **kwargs):
+            callbacks[key] = on_change
+            if cambio and key == "subida_prd" and on_change is not None:
+                on_change()
+            return [] if key == "subida_especificacion" else ArchivoSubido(archivos()[0], "prd.md")
+
+        with patch("streamlit.file_uploader", side_effect=selector):
+            app.run()
+            app.checkbox[0].check().run()
+            self.assertTrue(callable(callbacks["subida_prd"]))
+            cambio = True
+            app.run()
+            self.assertFalse(app.checkbox[0].value)
+            self.assertTrue(boton(app, "Cargar proyecto").disabled)
 
 
 if __name__ == "__main__":

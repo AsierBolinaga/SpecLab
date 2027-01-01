@@ -97,6 +97,7 @@ def generar_especificacion(
     llm: ChatGoogleGenerativeAI,
     *,
     anterior: str = "",
+    ids_retirados=(),
 ) -> Especificacion:
     cadena = ESPECIFICACION_PROMPT | llm.with_structured_output(BorradorEspecificacion)
     resultado = cadena.invoke({
@@ -105,6 +106,7 @@ def generar_especificacion(
         "historia": historia.model_dump_json(indent=2),
         "historial": historial,
         "anterior": anterior or "No hay especificación anterior.",
+        "ids_retirados": ", ".join(sorted(ids_retirados)) or "Ninguno.",
     })
     borrador = BorradorEspecificacion.model_validate(resultado)
     especificacion = Especificacion(historia=historia, **borrador.model_dump())

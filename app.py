@@ -168,6 +168,12 @@ hay_respuestas_especificacion = any(
     and not mensaje.get("fallido")
     for mensaje in st.session_state.mensajes
 )
+mensaje_fallido_historia = next((
+    mensaje for mensaje in st.session_state.mensajes
+    if mensaje["fase"] == "especificacion"
+    and mensaje.get("historia") == st.session_state.historia_activa
+    and mensaje.get("pendiente_reenvio")
+), None)
 generar_especificacion_pulsado = st.sidebar.button(
     "Generar especificación",
     disabled=not (
@@ -176,6 +182,8 @@ generar_especificacion_pulsado = st.sidebar.button(
         and documentos_base_vigentes()
         and historia_activa is not None
         and hay_respuestas_especificacion
+        and mensaje_fallido_historia is None
+        and st.session_state.historia_activa not in st.session_state.especificaciones_en_revision
     ),
     help="Selecciona una historia, prepara su especificación y responde en la entrevista.",
     use_container_width=True,
@@ -244,6 +252,9 @@ with col_conversacion:
                 st.text(resumen)
             st.caption("Si una interpretación es incorrecta, corrígela en el chat.")
 
+    if st.session_state.fase == "especificacion":
+        st.caption("Casos límite: ¿qué situaciones excepcionales o errores deben contemplarse?")
+
     for mensaje in st.session_state.mensajes:
         if mensaje["fase"] == "especificacion" and (
             st.session_state.fase != "especificacion"
@@ -252,6 +263,10 @@ with col_conversacion:
             continue
         with st.chat_message(mensaje["rol"]):
             st.markdown(mensaje["contenido"])
+            if mensaje.get("descartado"):
+                st.caption("Mensaje descartado: no se incluirá en la especificación.")
+            elif mensaje.get("reintentado"):
+                st.caption("Mensaje fallido reintentado.")
 
     zona_mensaje_actual = st.container()
     placeholder_chat = {
@@ -263,9 +278,25 @@ with col_conversacion:
         st.session_state.fase != "especificacion"
         or (documentos_base_vigentes() and historia_activa is not None)
     )
-    mensaje_nuevo = st.chat_input(
-        placeholder_chat, disabled=llm is None or not entrevista_disponible
+    reintentar = False
+    if st.session_state.fase == "especificacion" and mensaje_fallido_historia is not None:
+        st.warning(
+            "Hay un mensaje que Gemini no procesó. Reinténtalo o descártalo antes de generar."
+        )
+        reintentar = st.button("Reintentar mensaje", disabled=llm is None)
+        if st.button("Descartar mensaje fallido"):
+            mensaje_fallido_historia["pendiente_reenvio"] = False
+            mensaje_fallido_historia["descartado"] = True
+            anterior = st.session_state.especificaciones.get(st.session_state.historia_activa)
+            if anterior is not None:
+                anterior["pendiente"] = mensaje_fallido_historia["pendiente_previo"]
+            st.session_state.error = None
+            st.rerun()
+    mensaje_chat = st.chat_input(
+        placeholder_chat,
+        disabled=llm is None or not entrevista_disponible or mensaje_fallido_historia is not None,
     )
+    mensaje_nuevo = mensaje_fallido_historia["contenido"] if reintentar else mensaje_chat
     if mensaje_nuevo is not None:
         mensaje = mensaje_nuevo.strip()
         if not mensaje:
@@ -280,6 +311,10 @@ with col_conversacion:
                     st.session_state.documento_tecnico_pendiente = True
             if fase == "especificacion":
                 anterior = st.session_state.especificaciones.get(st.session_state.historia_activa)
+                pendiente_previo = (
+                    mensaje_fallido_historia["pendiente_previo"] if reintentar
+                    else anterior["pendiente"] if anterior is not None else False
+                )
                 if anterior is not None:
                     anterior["pendiente"] = True
 
@@ -297,6 +332,7 @@ with col_conversacion:
             entrada = {"rol": "user", "contenido": mensaje, "fase": fase}
             if fase == "especificacion":
                 entrada["historia"] = st.session_state.historia_activa
+                entrada["pendiente_previo"] = pendiente_previo
             st.session_state.mensajes.append(entrada)
             with zona_mensaje_actual:
                 with st.chat_message("user"):
@@ -334,6 +370,8 @@ with col_conversacion:
                 OSError,
             ) as error:
                 entrada["fallido"] = True
+                if fase == "especificacion":
+                    entrada["pendiente_reenvio"] = True
                 _registrar_error(f"conversación de {fase}", error)
                 st.session_state.error = (
                     f"Gemini no pudo responder ({type(error).__name__}). "
@@ -358,14 +396,20 @@ with col_conversacion:
                     st.session_state.mensajes.append(salida)
                 else:
                     entrada["fallido"] = True
+                    if fase == "especificacion":
+                        entrada["pendiente_reenvio"] = True
                     _registrar_error(
                         f"conversación de {fase}",
                         ValueError("El modelo devolvió una respuesta vacía."),
                     )
                     st.session_state.error = (
                         "Gemini devolvió una respuesta vacía. "
-                        "Puedes continuar enviando otra pregunta."
+                        + ("Reintenta o descarta el mensaje." if fase == "especificacion"
+                           else "Puedes continuar enviando otra pregunta.")
                     )
+            if reintentar:
+                mensaje_fallido_historia["pendiente_reenvio"] = False
+                mensaje_fallido_historia["reintentado"] = True
             st.rerun()
         else:
             zona_mensaje_actual.error("Configura una API key válida antes de enviar mensajes.")

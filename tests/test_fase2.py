@@ -61,6 +61,38 @@ def cargar_app():
 
 
 class EspecificacionTests(unittest.TestCase):
+    def test_requisitos_rechazan_intercambios_y_reutilizacion(self):
+        anterior = especificacion().model_copy(deep=True)
+        anterior.requisitos_funcionales.append(
+            Especificacion.Requisito(identificador="RF-002", descripcion="Detectar desconexión.")
+        )
+        nuevo = anterior.model_copy(deep=True)
+        nuevo.requisitos_funcionales[0].identificador = "RF-002"
+        nuevo.requisitos_funcionales[1].identificador = "RF-001"
+        with self.assertRaisesRegex(ErrorDocumento, "RF-001.*RF-002"):
+            validar_especificacion(nuevo, nuevo.historia, anterior=anterior)
+        reutilizado = especificacion().model_copy(deep=True)
+        reutilizado.requisitos_funcionales[0].identificador = "RF-003"
+        with self.assertRaisesRegex(ErrorDocumento, "RF-003.*retirado"):
+            validar_especificacion(reutilizado, reutilizado.historia, reservados={"RF-003"})
+
+    def test_ids_retirados_de_requisitos_sobreviven_a_la_importacion(self):
+        spec = especificacion()
+        texto = exportar_especificacion(
+            spec, PROYECTO, prd_ejemplo(), tecnico_ejemplo(), [],
+            ids_reservados={"RF-001", "RF-002"},
+        )
+        cargada = cargar_proyecto(*archivos(), [texto]).especificaciones["HU-01"]
+        self.assertEqual(cargada.ids_reservados, {"RF-001", "RF-002"})
+
+    def test_importa_especificacion_anterior_sin_casos_limite(self):
+        sin_casos = especificacion().model_copy(update={"casos_limite": []})
+        texto = exportar_especificacion(sin_casos, PROYECTO, prd_ejemplo(), tecnico_ejemplo(), [])
+        self.assertIn("Pendientes de concretar.", texto)
+        anterior = texto.replace("Pendientes de concretar.", "Ninguno identificado.", 1)
+        self.assertEqual(cargar_proyecto(*archivos(), [anterior])
+                         .especificaciones["HU-01"].documento, sin_casos)
+
     def test_zip_recupera_todos_los_documentos_y_entrevistas(self):
         prd = prd_ejemplo()
         tecnico = tecnico_ejemplo()
@@ -75,7 +107,7 @@ class EspecificacionTests(unittest.TestCase):
         zip_bytes = exportar_proyecto_zip(*archivos(), textos, csv)
         with ZipFile(BytesIO(zip_bytes)) as paquete:
             self.assertEqual(set(paquete.namelist()), {
-                "prd.md", "documento-tecnico.md", "historias-usuario.csv",
+                "prd.md", "documento técnico.md", "historias-usuario.csv",
                 "001_visualizar_el_contador_spec.md",
                 "003_detectar_desconexiones_spec.md",
             })
@@ -111,16 +143,23 @@ class EspecificacionTests(unittest.TestCase):
         )
         with ZipFile(BytesIO(zip_bytes)) as paquete:
             self.assertEqual(set(paquete.namelist()), {
-                "mi_contador_n_prd.md",
-                "mi_contador_n_documento-tecnico.md",
-                "mi_contador_n_historias-usuario.csv",
-                "mi_contador_n_001_visualizar_el_contador_spec.md",
-                "mi_contador_n_003_detectar_desconexiones_spec.md",
+                "prd.md",
+                "documento técnico.md",
+                "historias-usuario.csv",
+                "001_visualizar_el_contador_spec.md",
+                "003_detectar_desconexiones_spec.md",
             })
         recuperado = cargar_proyecto_zip(zip_bytes)
         self.assertEqual(recuperado.nombre_proyecto, "Mi contador Ñ")
         self.assertEqual(set(recuperado.especificaciones), {"HU-01", "HU-03"})
         self.assertEqual(recuperado.especificaciones["HU-03"].mensajes[0]["contenido"], "HU-03")
+        legado = BytesIO()
+        with ZipFile(BytesIO(zip_bytes)) as origen, ZipFile(legado, "w") as destino:
+            for nombre in origen.namelist():
+                anterior = "documento-tecnico.md" if nombre == "documento técnico.md" else nombre
+                destino.writestr(f"mi_contador_n_{anterior}", origen.read(nombre))
+        self.assertEqual(set(cargar_proyecto_zip(legado.getvalue()).especificaciones),
+                         {"HU-01", "HU-03"})
 
     def test_zip_rechaza_incompatibilidades_y_archivos_invalidos(self):
         prd = prd_ejemplo()
@@ -275,6 +314,117 @@ class EspecificacionTests(unittest.TestCase):
 
 
 class SesionEspecificacionTests(unittest.TestCase):
+    def test_requisito_retirado_no_se_reutiliza_tras_reimportar(self):
+        app = cargar_app()
+        app.selectbox(key="historia_seleccionada").set_value("HU-01").run()
+        with patch("cadenas.responder_conversacion", return_value="Entendido"):
+            app.chat_input[0].set_value("Mostrar el contador").run()
+        anterior = especificacion().model_copy(deep=True)
+        anterior.requisitos_funcionales.append(
+            Especificacion.Requisito(identificador="RF-002", descripcion="Detectar desconexión.")
+        )
+        with patch("cadenas.generar_especificacion", return_value=anterior):
+            boton(app, "Generar especificación").click().run()
+        with patch("cadenas.responder_conversacion", return_value="Entendido"):
+            app.chat_input[0].set_value("Eliminar la detección").run()
+        with patch("cadenas.generar_especificacion", return_value=especificacion()):
+            boton(app, "Generar especificación").click().run()
+        archivo = app.session_state["especificaciones"]["HU-01"]["archivo"]
+
+        nuevo = AppTest.from_file(str(RUTA_APP), default_timeout=90).run()
+        with subidas(*archivos(), especificacion=archivo):
+            nuevo.run()
+            boton(nuevo, "Cargar proyecto").click().run()
+        self.assertIn("RF-002", nuevo.session_state["especificaciones"]["HU-01"]["ids_reservados"])
+        nuevo.session_state["api_key"] = "test-key-not-real"
+        nuevo.run()
+        with patch("cadenas.responder_conversacion", return_value="Entendido"):
+            nuevo.chat_input[0].set_value("Añadir una nueva función").run()
+        reutilizado = especificacion().model_copy(deep=True)
+        reutilizado.requisitos_funcionales.append(
+            Especificacion.Requisito(identificador="RF-002", descripcion="Editar el contador.")
+        )
+        with patch("cadenas.generar_especificacion", return_value=reutilizado):
+            boton(nuevo, "Generar especificación").click().run()
+        self.assertIn("RF-002", nuevo.session_state["error"])
+        self.assertIn("retirado", nuevo.session_state["error"])
+        self.assertEqual(nuevo.session_state["especificaciones"]["HU-01"]["archivo"], archivo)
+
+    def test_revisa_cambios_ambiguos_antes_de_publicarlos(self):
+        app = cargar_app()
+        app.selectbox(key="historia_seleccionada").set_value("HU-01").run()
+        with patch("cadenas.responder_conversacion", return_value="Entendido"):
+            app.chat_input[0].set_value("Mostrar el contador").run()
+        anterior = especificacion()
+        with patch("cadenas.generar_especificacion", return_value=anterior):
+            boton(app, "Generar especificación").click().run()
+        archivo_anterior = app.session_state["especificaciones"]["HU-01"]["archivo"]
+        with patch("cadenas.responder_conversacion", return_value="Entendido"):
+            app.chat_input[0].set_value("Actualizar el requisito").run()
+        nuevo = anterior.model_copy(deep=True)
+        nuevo.requisitos_funcionales[0].descripcion = "Mostrar el contador cada cinco segundos."
+        with patch("cadenas.generar_especificacion", return_value=nuevo):
+            boton(app, "Generar especificación").click().run()
+        self.assertEqual(app.session_state["especificaciones"]["HU-01"]["archivo"], archivo_anterior)
+        self.assertTrue(any("RF-001" in m.value and "cinco segundos" in m.value
+                            for m in app.markdown))
+        boton(app, "Aceptar cambios de requisitos").click().run()
+        self.assertEqual(app.session_state["especificaciones"]["HU-01"]["documento"], nuevo)
+        otra = nuevo.model_copy(deep=True)
+        otra.requisitos_funcionales[0].descripcion = "Mostrar el contador cada diez segundos."
+        with patch("cadenas.generar_especificacion", return_value=otra):
+            boton(app, "Generar especificación").click().run()
+        with patch("cadenas.responder_conversacion", return_value="Entendido"):
+            app.chat_input[0].set_value("Esperar a la siguiente revisión").run()
+        self.assertTrue(boton(app, "Aceptar cambios de requisitos").disabled)
+        boton(app, "Descartar revisión").click().run()
+        self.assertEqual(app.session_state["especificaciones"]["HU-01"]["documento"], nuevo)
+
+    def test_correccion_fallida_exige_reintentar_o_descartar(self):
+        app = cargar_app()
+        app.selectbox(key="historia_seleccionada").set_value("HU-01").run()
+        with patch("cadenas.responder_conversacion", return_value="Entendido"):
+            app.chat_input[0].set_value("Mostrar el contador").run()
+        with patch("cadenas.generar_especificacion", return_value=especificacion()):
+            boton(app, "Generar especificación").click().run()
+        with patch("cadenas.responder_conversacion", side_effect=RuntimeError("error")):
+            app.chat_input[0].set_value("Actualizar cada cinco segundos").run()
+        self.assertTrue(boton(app, "Generar especificación").disabled)
+        with patch("cadenas.responder_conversacion", side_effect=RuntimeError("error")):
+            boton(app, "Reintentar mensaje").click().run()
+        self.assertTrue(boton(app, "Generar especificación").disabled)
+        app.selectbox(key="historia_seleccionada").set_value("HU-03").run()
+        self.assertNotIn("Reintentar mensaje", [b.label for b in app.button])
+        app.selectbox(key="historia_seleccionada").set_value("HU-01").run()
+        self.assertTrue(boton(app, "Generar especificación").disabled)
+        with patch("cadenas.responder_conversacion", return_value="Entendido") as responder:
+            boton(app, "Reintentar mensaje").click().run()
+        self.assertEqual(responder.call_args.args[0], "Actualizar cada cinco segundos")
+        self.assertFalse(boton(app, "Generar especificación").disabled)
+        with patch("cadenas.generar_especificacion", return_value=especificacion()) as generar:
+            boton(app, "Generar especificación").click().run()
+        self.assertTrue(any("Actualizar cada cinco segundos" in str(m.content)
+                            for m in generar.call_args.args[3]))
+        with patch("cadenas.responder_conversacion", side_effect=RuntimeError("error")):
+            app.chat_input[0].set_value("Corrección descartada").run()
+        boton(app, "Descartar mensaje fallido").click().run()
+        self.assertFalse(boton(app, "Generar especificación").disabled)
+        self.assertTrue(any("Mensaje descartado" in c.value for c in app.caption))
+
+    def test_avisa_si_no_se_concretan_casos_limite(self):
+        app = cargar_app()
+        app.selectbox(key="historia_seleccionada").set_value("HU-01").run()
+        self.assertTrue(any("casos límite" in m.value.lower() for m in app.markdown))
+        self.assertTrue(any("casos límite" in c.value.lower() and "?" in c.value
+                            for c in app.caption))
+        with patch("cadenas.responder_conversacion", return_value="Entendido"):
+            app.chat_input[0].set_value("Alcance").run()
+        sin_casos = especificacion().model_copy(update={"casos_limite": []})
+        with patch("cadenas.generar_especificacion", return_value=sin_casos):
+            boton(app, "Generar especificación").click().run()
+        self.assertTrue(any("casos límite" in a.value.lower() for a in app.warning))
+        self.assertEqual(app.session_state["especificaciones"]["HU-01"]["documento"], sin_casos)
+
     def test_archiva_historia_eliminada_y_descarga_zip_vigente(self):
         app = cargar_app()
         app.text_input(key="nombre_proyecto_entrada").set_value("Proyecto").run()
@@ -400,9 +550,9 @@ class SesionEspecificacionTests(unittest.TestCase):
             llamadas = {llamada.kwargs["key"]: llamada.kwargs
                         for llamada in descargas.call_args_list}
             self.assertEqual(llamadas["descargar_especificacion"]["file_name"],
-                             "mi_proyecto_001_visualizar_el_contador_spec.md")
+                             "001_visualizar_el_contador_spec.md")
             self.assertEqual(llamadas["descargar_historias_csv"]["file_name"],
-                             "mi_proyecto_historias-usuario.csv")
+                             "historias-usuario.csv")
             zip_renombrado = llamadas["descargar_proyecto_zip"]["data"]
             self.assertEqual(cargar_proyecto_zip(zip_renombrado).nombre_proyecto, "Mi proyecto")
 

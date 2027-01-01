@@ -155,7 +155,8 @@ def validar_tecnico(documento: DocumentoTecnico, fuentes: list[str]) -> None:
 
 
 def validar_especificacion(
-    especificacion: Especificacion, historia: PRD.HistoriaUsuario
+    especificacion: Especificacion, historia: PRD.HistoriaUsuario, *,
+    anterior: Especificacion | None = None, reservados=(),
 ) -> None:
     if especificacion.historia != historia:
         raise ErrorDocumento("La historia de la especificación no coincide con el PRD.")
@@ -168,10 +169,50 @@ def validar_especificacion(
         for indice, valor in enumerate(datos[campo], start=1):
             _comprobar_campos(valor, f"especificacion.{campo}[{indice}]")
     vistos = set()
+    anteriores = {
+        requisito.identificador: requisito
+        for requisito in anterior.requisitos_funcionales
+    } if anterior else {}
     for requisito in especificacion.requisitos_funcionales:
         if not re.fullmatch(r"RF-(?:00[1-9]|0[1-9][0-9]|[1-9][0-9]{2,})",
                             requisito.identificador):
             raise ErrorDocumento("Los requisitos deben usar identificadores como RF-001.")
         if requisito.identificador in vistos:
             raise ErrorDocumento(f"El requisito {requisito.identificador} está duplicado.")
+        if requisito.identificador in reservados and requisito.identificador not in anteriores:
+            raise ErrorDocumento(f"El requisito {requisito.identificador} reutiliza un ID retirado.")
         vistos.add(requisito.identificador)
+    if anterior:
+        for previo in anterior.requisitos_funcionales:
+            coincidencias = [
+                requisito for requisito in especificacion.requisitos_funcionales
+                if _clave(requisito.descripcion) == _clave(previo.descripcion)
+            ]
+            anteriores_iguales = [
+                requisito for requisito in anterior.requisitos_funcionales
+                if _clave(requisito.descripcion) == _clave(previo.descripcion)
+            ]
+            if (len(coincidencias) == len(anteriores_iguales) == 1
+                    and coincidencias[0].identificador != previo.identificador):
+                raise ErrorDocumento(
+                    f"El requisito {previo.identificador} cambió a "
+                    f"{coincidencias[0].identificador}. Conserva el ID anterior."
+                )
+
+
+def cambios_ambiguos_requisitos(anterior: Especificacion, nuevo: Especificacion) -> list[tuple[str, str, str]]:
+    antes = {r.identificador: r.descripcion for r in anterior.requisitos_funcionales}
+    despues = {r.identificador: r.descripcion for r in nuevo.requisitos_funcionales}
+    cambios = [
+        (identificador, antes[identificador], despues[identificador])
+        for identificador in sorted(antes.keys() & despues.keys())
+        if antes[identificador].strip() != despues[identificador].strip()
+    ]
+    retirados = antes.keys() - despues.keys()
+    nuevos = despues.keys() - antes.keys()
+    if retirados and nuevos:
+        cambios.extend((identificador, antes[identificador], "(eliminado)")
+                       for identificador in sorted(retirados))
+        cambios.extend((identificador, "(nuevo)", despues[identificador])
+                       for identificador in sorted(nuevos))
+    return cambios

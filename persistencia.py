@@ -33,6 +33,7 @@ VERSION = 1
 _INICIO = "<!-- speclab:datos"
 _FIN = "-->"
 _PATRON_ID = re.compile(r"(?:CU|HU)-(?:0[1-9]|[1-9][0-9]+)")
+_PATRON_RF = re.compile(r"RF-(?:00[1-9]|0[1-9][0-9]|[1-9][0-9]{2,})")
 _NOMBRES = {"prd": "un PRD", "tecnico": "un documento técnico",
             "especificacion": "una especificación"}
 _LIMITE_ZIP = 50 * 1024 * 1024
@@ -100,6 +101,7 @@ class _DatosEspecificacion(_Cabecera):
     tecnico_revision: str = Field(min_length=1)
     especificacion: Especificacion
     mensajes: list[MensajeEspecificacion]
+    ids_retirados: list[str] = Field(default_factory=list)
 
 
 @dataclass
@@ -114,6 +116,7 @@ class TecnicoCargado:
 class EspecificacionCargada:
     documento: Especificacion
     mensajes: list[dict]
+    ids_reservados: set[str] = field(default_factory=set)
 
 
 @dataclass
@@ -149,7 +152,11 @@ def huella_tecnico(documento: DocumentoTecnico) -> str:
 def _componer(markdown: str, datos: BaseModel) -> str:
     # En JSON, < y > solo pueden aparecer dentro de cadenas. Escaparlos impide
     # que el contenido cierre el comentario o imite el marcador de inicio.
-    excluir = {"nombre_proyecto"} if isinstance(datos, _DatosPRD) and datos.nombre_proyecto is None else None
+    excluir = set()
+    if isinstance(datos, _DatosPRD) and datos.nombre_proyecto is None:
+        excluir.add("nombre_proyecto")
+    if isinstance(datos, _DatosEspecificacion) and not datos.ids_retirados:
+        excluir.add("ids_retirados")
     bloque = (
         json.dumps(datos.model_dump(mode="json", exclude=excluir), ensure_ascii=False, indent=2)
         .replace("<", "\\u003c")
@@ -199,13 +206,17 @@ def exportar_especificacion(
     prd: PRD,
     tecnico: DocumentoTecnico,
     mensajes: list[dict],
+    *,
+    ids_reservados=(),
 ) -> str:
+    activos = {requisito.identificador for requisito in especificacion.requisitos_funcionales}
     datos = _DatosEspecificacion(
         proyecto=proyecto_id,
         prd_revision=huella_prd(prd),
         tecnico_revision=huella_tecnico(tecnico),
         especificacion=especificacion,
         mensajes=mensajes,
+        ids_retirados=sorted(set(ids_reservados) - activos),
     )
     return _componer(especificacion_a_markdown(especificacion), datos)
 
@@ -305,13 +316,25 @@ def leer_tecnico(texto: str) -> _DatosTecnico:
 
 def leer_especificacion(texto: str) -> _DatosEspecificacion:
     visible, datos = _leer(texto, "especificacion", _DatosEspecificacion)
+    retirados = datos.ids_retirados
+    if len(retirados) != len(set(retirados)) or any(not _PATRON_RF.fullmatch(i) for i in retirados):
+        raise ErrorCarga("los IDs retirados de requisitos no son válidos.")
     try:
-        validar_especificacion(datos.especificacion, datos.especificacion.historia)
+        validar_especificacion(
+            datos.especificacion, datos.especificacion.historia, reservados=retirados,
+        )
     except ErrorDocumento as error:
         raise ErrorCarga(f"la especificación no es válida: {error}") from None
     if any(not mensaje.contenido.strip() for mensaje in datos.mensajes):
         raise ErrorCarga("la entrevista contiene un mensaje vacío.")
-    _comprobar_texto(visible, especificacion_a_markdown(datos.especificacion))
+    esperado = especificacion_a_markdown(datos.especificacion)
+    anterior = esperado.replace(
+        "## Casos límite\n\n- Pendientes de concretar.",
+        "## Casos límite\n\n- Ninguno identificado.",
+        1,
+    )
+    if datos.especificacion.casos_limite or _normalizar(visible) != _normalizar(anterior):
+        _comprobar_texto(visible, esperado)
     return datos
 
 
@@ -384,6 +407,10 @@ def cargar_proyecto(
         proyecto.especificaciones[historia.identificador] = EspecificacionCargada(
             documento=especificacion.especificacion,
             mensajes=[mensaje.model_dump() for mensaje in especificacion.mensajes],
+            ids_reservados=set(especificacion.ids_retirados) | {
+                requisito.identificador
+                for requisito in especificacion.especificacion.requisitos_funcionales
+            },
         )
     return proyecto
 
@@ -410,24 +437,18 @@ def exportar_proyecto_zip(
     if historias_csv is not None and historias_csv != historias_a_csv(proyecto.prd):
         raise ErrorCarga("El CSV de historias no corresponde al PRD actual.")
 
-    def nombre_zip(nombre: str) -> str:
-        return (
-            nombre_archivo_proyecto(proyecto.nombre_proyecto, nombre)
-            if proyecto.nombre_proyecto is not None else nombre
-        )
-
-    archivos = {nombre_zip("prd.md"): texto_prd}
+    archivos = {"prd.md": texto_prd}
     if texto_tecnico is not None:
-        archivos[nombre_zip("documento-tecnico.md")] = texto_tecnico
+        archivos["documento técnico.md"] = texto_tecnico
     for (identificador, texto), cargada in zip(
         especificaciones.items(), proyecto.especificaciones.values()
     ):
-        nombre = nombre_zip(nombre_archivo_especificacion(cargada.documento.historia))
+        nombre = nombre_archivo_especificacion(cargada.documento.historia)
         if nombre in archivos:
             raise ErrorCarga(f"El nombre del archivo de {identificador} está duplicado.")
         archivos[nombre] = texto
     if historias_csv is not None:
-        archivos[nombre_zip("historias-usuario.csv")] = historias_csv
+        archivos["historias-usuario.csv"] = historias_csv
 
     contenidos = {nombre: texto.encode("utf-8") for nombre, texto in archivos.items()}
     if len(contenidos) > _MAX_ARCHIVOS_ZIP or sum(map(len, contenidos.values())) > _LIMITE_ZIP:
@@ -466,7 +487,8 @@ def cargar_proyecto_zip(contenido: bytes) -> ProyectoCargado:
                     raise ErrorCarga(f"El ZIP contiene un archivo duplicado: {nombre}.")
                 if not (
                     any(_nombre_zip_valido(nombre, base) for base in
-                        ("prd.md", "documento-tecnico.md", "historias-usuario.csv"))
+                        ("prd.md", "documento técnico.md", "documento-tecnico.md",
+                         "historias-usuario.csv"))
                     or _PATRON_SPEC_ZIP.fullmatch(nombre)
                 ):
                     raise ErrorCarga(f"El ZIP contiene un archivo no reconocido: {nombre}.")
@@ -478,14 +500,17 @@ def cargar_proyecto_zip(contenido: bytes) -> ProyectoCargado:
     except UnicodeDecodeError:
         raise ErrorCarga("Los documentos del ZIP deben estar codificados en UTF-8.") from None
 
-    def buscar_nombre(base: str) -> str | None:
-        nombres = [nombre for nombre in archivos if _nombre_zip_valido(nombre, base)]
+    def buscar_nombre(base: str, *alternativas: str) -> str | None:
+        nombres = [
+            nombre for nombre in archivos
+            if any(_nombre_zip_valido(nombre, opcion) for opcion in (base, *alternativas))
+        ]
         if len(nombres) > 1:
             raise ErrorCarga(f"El ZIP contiene varios archivos de tipo {base}.")
         return nombres[0] if nombres else None
 
     nombre_prd = buscar_nombre("prd.md")
-    nombre_tecnico = buscar_nombre("documento-tecnico.md")
+    nombre_tecnico = buscar_nombre("documento técnico.md", "documento-tecnico.md")
     nombre_csv = buscar_nombre("historias-usuario.csv")
     if nombre_prd is None:
         raise ErrorCarga("El ZIP no contiene prd.md.")
@@ -501,9 +526,10 @@ def cargar_proyecto_zip(contenido: bytes) -> ProyectoCargado:
             nombres.add(nombre_archivo_proyecto(proyecto.nombre_proyecto, base))
         return nombres
 
-    for nombre, base in ((nombre_prd, "prd.md"), (nombre_tecnico, "documento-tecnico.md"),
-                         (nombre_csv, "historias-usuario.csv")):
-        if nombre is not None and nombre not in nombre_esperado(base):
+    for nombre, bases in ((nombre_prd, ("prd.md",)),
+                          (nombre_tecnico, ("documento técnico.md", "documento-tecnico.md")),
+                          (nombre_csv, ("historias-usuario.csv",))):
+        if nombre is not None and nombre not in set().union(*(nombre_esperado(base) for base in bases)):
             raise ErrorCarga(f"El nombre {nombre} no corresponde al proyecto.")
     for nombre, cargada in zip(nombres_spec, proyecto.especificaciones.values()):
         if nombre not in nombre_esperado(nombre_archivo_especificacion(cargada.documento.historia)):

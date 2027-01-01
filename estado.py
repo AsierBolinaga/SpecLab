@@ -44,6 +44,7 @@ def _valores_iniciales() -> dict:
         "historia_consultada": None,
         "especificaciones": {},
         "especificaciones_archivadas": {},
+        "especificaciones_en_revision": {},
         "fuentes_recuperadas": [],
         "documento_tecnico_pendiente": False,
         "prd_pendiente": False,
@@ -120,8 +121,9 @@ def aplicar_proyecto(proyecto: ProyectoCargado) -> None:
                 "markdown": especificacion_a_markdown(cargada.documento),
                 "archivo": exportar_especificacion(
                     cargada.documento, proyecto.proyecto_id, proyecto.prd,
-                    tecnico.documento, cargada.mensajes,
+                    tecnico.documento, cargada.mensajes, ids_reservados=cargada.ids_reservados,
                 ),
+                "ids_reservados": cargada.ids_reservados,
                 "prd_revision": huella_prd(proyecto.prd),
                 "tecnico_revision": huella_tecnico(tecnico.documento),
                 "pendiente": False,
