@@ -5,6 +5,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
+from langchain_core.documents import Document
 from langchain_google_genai import ChatGoogleGenerativeAI
 import streamlit as st
 from streamlit.testing.v1 import AppTest
@@ -318,6 +319,42 @@ class SesionTests(unittest.TestCase):
         self.assertEqual(app.session_state["fase"], "tecnico")
         self.assertIsNone(app.session_state["documento_tecnico"])
         self.assertFalse(any(s.key == "historia_seleccionada" for s in app.selectbox))
+
+    def test_decisiones_recuperadas_permiten_regenerar_sin_aclaraciones(self):
+        prd = prd_ejemplo()
+        texto_prd = archivos()[0]
+        texto_tecnico = exportar_tecnico(
+            tecnico_ejemplo(), PROYECTO, prd, DECISIONES, [], FUENTES,
+        )
+        app = AppTest.from_file(str(RUTA_APP), default_timeout=90).run()
+        with subidas(texto_prd, texto_tecnico):
+            app.run()
+            boton(app, "Cargar proyecto").click().run()
+        app.session_state["api_key"] = "test-key-not-real"
+        app.run()
+        with (
+            patch("cadenas.responder_conversacion", return_value="Recibido"),
+            patch("cadenas.generar_prd", return_value=prd_ejemplo("3 segundos")),
+        ):
+            boton(app, "Modificar PRD").click().run()
+            app.chat_input[0].set_value("Cambiar el plazo").run()
+            boton(app, "Generar PRD").click().run()
+        self.assertFalse(app.session_state["preferencias_tecnicas"])
+        self.assertTrue(app.session_state["decisiones_tecnicas"])
+        self.assertTrue(app.session_state["documento_tecnico_pendiente"])
+        self.assertFalse(boton(app, "Generar documento técnico").disabled)
+        fuente = Document(page_content="Chrome", metadata={
+            "source": "web-bluetooth.md", "chunk_index": 2,
+        })
+        with (
+            patch("indexador.asegurar_indice", return_value=False),
+            patch("rag.recuperar_documentos", return_value=[fuente]),
+            patch("cadenas.generar_documento_tecnico", return_value=tecnico_ejemplo()) as generar,
+        ):
+            boton(app, "Generar documento técnico").click().run()
+        self.assertIn("BLE o Wi-Fi", generar.call_args.args[1])
+        self.assertIn("Las dos", generar.call_args.args[1])
+        self.assertFalse(app.session_state["documento_tecnico_pendiente"])
 
     def test_carga_fallida_no_toca_la_sesion(self):
         app = AppTest.from_file(str(RUTA_APP), default_timeout=90).run()

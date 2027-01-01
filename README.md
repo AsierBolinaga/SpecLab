@@ -28,6 +28,8 @@ La aplicación está disponible en [ab-speclab.streamlit.app](https://ab-speclab
 
 También puedes descargar toda la documentación generada en un ZIP: incluye el PRD, el documento técnico, las especificaciones de todas las historias y el CSV, cuando estén disponibles. Para un proyecto llamado «Mi contador», por ejemplo, los archivos se nombran `mi_contador_prd.md` y `mi_contador_proyecto.zip`. Si algún archivo corresponde a una revisión incompatible, se bloquea el ZIP y se indica el motivo; las descargas individuales siguen disponibles.
 
+Si eliminas una historia al regenerar el PRD, su última especificación generada se muestra en **Especificaciones archivadas** y puede descargarse individualmente, pero no se incluye en el ZIP vigente. El archivo es temporal: se pierde al vaciar, sustituir o terminar la sesión y no incluye cambios posteriores a su última generación. Para volver a importarlo necesitarás también las versiones compatibles del PRD y del documento técnico. Las especificaciones de historias que siguen en el PRD no se archivan: si están desactualizadas, deben regenerarse para desbloquear el ZIP.
+
 ### Retomar un proyecto en otra sesión
 
 No necesitas la API key para cargar los documentos ni para elegir una historia.

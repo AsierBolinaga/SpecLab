@@ -258,6 +258,14 @@ class EntrevistaTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             TurnoTecnico.model_validate(dato)
 
+    def test_turno_rechaza_temas_equivalentes_normalizados(self):
+        dato = turno("Conexión  local").model_dump()
+        dato["cambios"].append({
+            "tema": "  conexion local  ", "detalle": "Otra opción", "estado": "confirmada",
+        })
+        with self.assertRaisesRegex(ValidationError, "mismo tema"):
+            TurnoTecnico.model_validate(dato)
+
 
 class SesionTests(unittest.TestCase):
     def test_flujo_desde_idea_hasta_descargas_con_respuestas_json(self):

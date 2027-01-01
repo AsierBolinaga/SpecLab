@@ -16,8 +16,7 @@ import zlib
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from entrevista import normalizar_tema
-from esquemas import DocumentoTecnico, Especificacion, EstadoDecision, PRD
+from esquemas import DocumentoTecnico, Especificacion, EstadoDecision, PRD, normalizar_tema
 from exportadores import (
     documento_tecnico_a_markdown,
     especificacion_a_markdown,

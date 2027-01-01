@@ -1,17 +1,6 @@
 """Estado técnico de una sesión. El historial conserva también los turnos sustituidos."""
 
-import unicodedata
-
-from esquemas import TurnoTecnico
-
-
-def normalizar_tema(tema: str) -> str:
-    sin_tildes = "".join(
-        caracter
-        for caracter in unicodedata.normalize("NFKD", tema.casefold())
-        if not unicodedata.combining(caracter)
-    )
-    return " ".join(sin_tildes.split())
+from esquemas import TurnoTecnico, normalizar_tema
 
 
 def aplicar_turno(vigentes: dict, turno: TurnoTecnico, pregunta: str, respuesta: str) -> dict:

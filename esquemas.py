@@ -4,6 +4,7 @@ Las clases internas describen sus elementos. Los campos son obligatorios;
 Pydantic comprueba los tipos, pero no la corrección del contenido generado.
 """
 from typing import Literal
+import unicodedata
 
 from pydantic import BaseModel, ConfigDict, model_validator
 
@@ -90,6 +91,15 @@ class BorradorEspecificacion(BaseModel):
 EstadoDecision = Literal["confirmada", "por evaluar", "pendiente", "descartada"]
 
 
+def normalizar_tema(tema: str) -> str:
+    sin_tildes = "".join(
+        caracter
+        for caracter in unicodedata.normalize("NFKD", tema.casefold())
+        if not unicodedata.combining(caracter)
+    )
+    return " ".join(sin_tildes.split())
+
+
 class DecisionTecnica(BaseModel):
     """Cambio en un único tema, expresado sin depender de 'sí' o 'la primera'."""
 
@@ -108,7 +118,7 @@ class TurnoTecnico(BaseModel):
 
     @model_validator(mode="after")
     def temas_unicos(self):
-        temas = [c.tema.casefold() for c in self.cambios]
+        temas = [normalizar_tema(c.tema) for c in self.cambios]
         if len(temas) != len(set(temas)):
             raise ValueError("Hay dos decisiones sobre un mismo tema en el turno.")
         return self

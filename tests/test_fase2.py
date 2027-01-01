@@ -6,6 +6,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.runnables import RunnableLambda
+from langchain_core.documents import Document
 import streamlit as st
 from streamlit.testing.v1 import AppTest
 
@@ -19,7 +20,7 @@ from persistencia import (
 from test_fase1 import (
     PROYECTO, RUTA_APP, archivos, boton, prd_ejemplo, subidas, tecnico_ejemplo,
 )
-from validacion import ErrorDocumento, validar_especificacion
+from validacion import ErrorDocumento, validar_especificacion, validar_prd
 
 logging.getLogger("streamlit.runtime.scriptrunner_utils.script_run_context").addFilter(
     lambda registro: "missing ScriptRunContext" not in registro.getMessage()
@@ -274,6 +275,90 @@ class EspecificacionTests(unittest.TestCase):
 
 
 class SesionEspecificacionTests(unittest.TestCase):
+    def test_archiva_historia_eliminada_y_descarga_zip_vigente(self):
+        app = cargar_app()
+        app.text_input(key="nombre_proyecto_entrada").set_value("Proyecto").run()
+        app.selectbox(key="historia_seleccionada").set_value("HU-01").run()
+        with patch("cadenas.responder_conversacion", return_value="Entendido"):
+            app.chat_input[0].set_value("Alcance de HU-01").run()
+        with patch("cadenas.generar_especificacion", return_value=especificacion()):
+            boton(app, "Generar especificación").click().run()
+        archivo_anterior = app.session_state["especificaciones"]["HU-01"]["archivo"]
+        app.selectbox(key="historia_seleccionada").set_value("HU-03").run()
+        with patch("cadenas.responder_conversacion", return_value="Entendido"):
+            app.chat_input[0].set_value("Alcance de HU-03").run()
+        with patch("cadenas.generar_especificacion",
+                   return_value=especificacion(prd_ejemplo().historias_usuario[1])):
+            boton(app, "Generar especificación").click().run()
+
+        prd_nuevo = prd_ejemplo()
+        prd_nuevo.historias_usuario = prd_nuevo.historias_usuario[1:]
+        validar_prd(prd_nuevo, prd_ejemplo(), {"CU-01", "HU-01", "HU-02", "HU-03"})
+        boton(app, "Volver a definición técnica").click().run()
+        with patch("cadenas.responder_conversacion", return_value="Recibido"):
+            boton(app, "Modificar PRD").click().run()
+            app.chat_input[0].set_value("Eliminar HU-01").run()
+        with patch("cadenas.generar_prd", side_effect=ValueError("Salida inválida")):
+            boton(app, "Generar PRD").click().run()
+        self.assertIn("HU-01", app.session_state["especificaciones"])
+        self.assertFalse(app.session_state["especificaciones_archivadas"])
+        boton(app, "Cancelar edición del PRD").click().run()
+        self.assertIn("HU-01", app.session_state["especificaciones"])
+        self.assertFalse(app.session_state["especificaciones_archivadas"])
+        with (
+            patch("cadenas.responder_conversacion", return_value="Recibido"),
+            patch("cadenas.generar_prd", return_value=prd_nuevo),
+        ):
+            boton(app, "Modificar PRD").click().run()
+            app.chat_input[0].set_value("Eliminar HU-01").run()
+            boton(app, "Generar PRD").click().run()
+        self.assertFalse(app.exception, app.exception)
+        self.assertNotIn("HU-01", app.session_state["especificaciones"])
+        self.assertEqual(app.session_state["especificaciones_archivadas"]["HU-01"]["archivo"],
+                         archivo_anterior)
+        self.assertIn("HU-03", app.session_state["especificaciones"])
+        self.assertEqual(
+            set(cargar_proyecto(*archivos(), [archivo_anterior]).especificaciones), {"HU-01"},
+        )
+
+        fuente = Document(page_content="Chrome", metadata={
+            "source": "web-bluetooth.md", "chunk_index": 2,
+        })
+        with (
+            patch("indexador.asegurar_indice", return_value=False),
+            patch("rag.recuperar_documentos", return_value=[fuente]),
+            patch("cadenas.generar_documento_tecnico", return_value=tecnico_ejemplo()),
+        ):
+            boton(app, "Generar documento técnico").click().run()
+        self.assertTrue(any("ZIP" in aviso.value and "incompatibles" in aviso.value
+                            for aviso in app.warning))
+        app.selectbox(key="historia_seleccionada").set_value("HU-03").run()
+        with patch("cadenas.responder_conversacion", return_value="Entendido"):
+            app.chat_input[0].set_value("Alcance de HU-03").run()
+        with (
+            patch("cadenas.generar_especificacion",
+                  return_value=especificacion(prd_nuevo.historias_usuario[0])),
+            patch("streamlit.download_button", wraps=st.download_button) as descargas,
+        ):
+            boton(app, "Generar especificación").click().run()
+        self.assertFalse(app.exception, app.exception)
+        llamadas = {llamada.kwargs["key"]: llamada.kwargs
+                    for llamada in descargas.call_args_list}
+        self.assertEqual(llamadas["descargar_archivada_HU-01"]["data"], archivo_anterior)
+        vigente = cargar_proyecto_zip(llamadas["descargar_proyecto_zip"]["data"])
+        self.assertEqual(set(vigente.especificaciones), {"HU-03"})
+        self.assertTrue(any("archivadas" in c.value.lower() and "sesión" in c.value.lower()
+                            for c in app.caption))
+        archivadas = app.session_state["especificaciones_archivadas"].copy()
+        with subidas(*archivos()):
+            app.run()
+            app.checkbox[0].check().run()
+            boton(app, "Cargar proyecto").click().run()
+        self.assertFalse(app.session_state["especificaciones_archivadas"])
+        app.session_state["especificaciones_archivadas"] = archivadas
+        boton(app, "Vaciar sesión").click().run()
+        self.assertFalse(app.session_state["especificaciones_archivadas"])
+
     def test_interfaz_carga_zip_y_conserva_sesion_ante_error(self):
         prd = prd_ejemplo()
         spec = exportar_especificacion(
