@@ -268,6 +268,82 @@ class EntrevistaTests(unittest.TestCase):
 
 
 class SesionTests(unittest.TestCase):
+    def test_reintento_tecnico_recupera_pregunta_y_confirma_prd_modificado(self):
+        app = cargar_app()
+        pregunta = "¿Evaluamos primero BLE o Wi-Fi?"
+        with patch("cadenas.responder_conversacion", side_effect=RuntimeError("error")):
+            with self.assertLogs("speclab", level="ERROR"):
+                app.chat_input[0].set_value("La primera").run()
+        boton(app, "Modificar PRD").click().run()
+        with patch("cadenas.responder_conversacion", return_value="Entendido"):
+            app.chat_input[0].set_value("Añadir contexto al producto").run()
+        nuevo_prd = ejemplo().model_copy(deep=True)
+        nuevo_prd.introduccion = "Contador actualizado con contexto adicional."
+        with patch("cadenas.generar_prd", return_value=nuevo_prd):
+            boton(app, "Generar PRD").click().run()
+        self.assertEqual(app.session_state["prd"], nuevo_prd)
+        self.assertTrue(boton(app, "Reintentar mensaje").disabled)
+        self.assertTrue(any("PRD ha cambiado" in aviso.value for aviso in app.warning))
+        app.checkbox(key="confirmar_reintento_tecnico").check().run()
+        with patch("cadenas.responder_conversacion", side_effect=[RuntimeError("error"), turno()]) as responder:
+            with self.assertLogs("speclab", level="ERROR"):
+                boton(app, "Reintentar mensaje").click().run()
+            boton(app, "Reintentar mensaje").click().run()
+        self.assertEqual(responder.call_args.args[1][-1].content, pregunta)
+        self.assertEqual(app.session_state["decisiones_tecnicas"]["conexion"]["pregunta"], pregunta)
+        self.assertEqual(app.session_state["decisiones_tecnicas"]["conexion"]["respuesta"], "La primera")
+        recuperadas = [m for m in app.session_state["mensajes"] if m.get("contexto_reintento")]
+        self.assertEqual([m["contenido"] for m in recuperadas], [pregunta])
+        self.assertTrue(any("Pregunta original recuperada" in c.value for c in app.caption))
+        self.assertFalse(app.exception, app.exception)
+
+    def test_confirmacion_depende_del_contenido_del_prd_y_se_reinicia(self):
+        app = cargar_app()
+        with patch("cadenas.responder_conversacion", side_effect=RuntimeError("error")):
+            with self.assertLogs("speclab", level="ERROR"):
+                app.chat_input[0].set_value("La primera").run()
+        boton(app, "Modificar PRD").click().run()
+        boton(app, "Cancelar edición del PRD").click().run()
+        self.assertFalse(boton(app, "Reintentar mensaje").disabled)
+        self.assertFalse(any(c.key == "confirmar_reintento_tecnico" for c in app.checkbox))
+
+        boton(app, "Modificar PRD").click().run()
+        with patch("cadenas.responder_conversacion", return_value="Entendido"):
+            app.chat_input[0].set_value("Conservar el producto").run()
+        with patch("cadenas.generar_prd", return_value=ejemplo()):
+            boton(app, "Generar PRD").click().run()
+        self.assertFalse(boton(app, "Reintentar mensaje").disabled)
+        self.assertFalse(any(c.key == "confirmar_reintento_tecnico" for c in app.checkbox))
+
+        for texto in ("Primera revisión", "Segunda revisión"):
+            boton(app, "Modificar PRD").click().run()
+            with patch("cadenas.responder_conversacion", return_value="Entendido"):
+                app.chat_input[0].set_value(texto).run()
+            prd = ejemplo().model_copy(deep=True)
+            prd.introduccion = texto
+            with patch("cadenas.generar_prd", return_value=prd):
+                boton(app, "Generar PRD").click().run()
+            self.assertTrue(boton(app, "Reintentar mensaje").disabled)
+            self.assertFalse(app.checkbox(key="confirmar_reintento_tecnico").value)
+            app.checkbox(key="confirmar_reintento_tecnico").check().run()
+            self.assertFalse(boton(app, "Reintentar mensaje").disabled)
+        boton(app, "Descartar mensaje fallido").click().run()
+        self.assertFalse(any(m.get("pendiente_reenvio") for m in app.session_state["mensajes"]))
+        self.assertFalse(app.exception, app.exception)
+
+    def test_mensaje_anterior_sin_contexto_solo_se_puede_descartar(self):
+        app = cargar_app()
+        app.session_state["mensajes"].append({
+            "rol": "user", "contenido": "La primera", "fase": "tecnico",
+            "fallido": True, "pendiente_reenvio": True,
+        })
+        app.run()
+        self.assertTrue(boton(app, "Reintentar mensaje").disabled)
+        self.assertTrue(any("No se puede recuperar" in aviso.value for aviso in app.warning))
+        boton(app, "Descartar mensaje fallido").click().run()
+        self.assertFalse(app.chat_input[0].disabled)
+        self.assertFalse(app.exception, app.exception)
+
     def test_producto_fallido_bloquea_generacion_hasta_resolver(self):
         app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py"),
                                 default_timeout=90).run()

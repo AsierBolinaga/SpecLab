@@ -28,6 +28,8 @@ La aplicación está disponible en [ab-speclab.streamlit.app](https://ab-speclab
 
 Si falla una intervención en las entrevistas de producto, técnica o de una historia, debes **reintentar el mensaje** o **descartarlo** antes de generar el documento correspondiente. Un mensaje descartado no se incluye en el documento.
 
+Si el PRD cambia antes de reintentar un mensaje técnico, revisa la pregunta y la respuesta originales y confirma que siguen siendo aplicables. Si ya no lo son, descarta el mensaje y formula otro.
+
 Al regenerar una especificación, se rechazan intercambios detectables y la reutilización de identificadores retirados de requisitos funcionales. Si cambia la descripción de un requisito existente o se añade o elimina un requisito, revisa las diferencias y acepta o descarta la propuesta antes de publicarla. La comparación automática no puede determinar por sí sola el significado de todos los cambios.
 
 También puedes descargar toda la documentación generada en un ZIP: incluye el PRD, el documento técnico, las especificaciones de todas las historias y el CSV, cuando estén disponibles. Para un proyecto llamado «Mi contador», el ZIP se llama `mi_contador.zip`; dentro contiene nombres como `prd.md`, `documento técnico.md` y `001_visualizar_el_contador_spec.md`, iguales a los de las descargas individuales. Si algún archivo corresponde a una revisión incompatible, se bloquea el ZIP y se indica el motivo; las descargas individuales siguen disponibles.

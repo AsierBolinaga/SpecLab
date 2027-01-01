@@ -20,6 +20,7 @@ from flujo import (
     generar_especificacion_sesion, generar_prd_sesion, generar_tecnico_sesion, mensaje_pendiente,
 )
 from interfaz import mostrar_carga, mostrar_resultados
+from persistencia import huella_prd
 
 st.set_page_config(page_title="SpecLab", page_icon="🧭", layout="wide")
 st.title("SpecLab")
@@ -267,6 +268,8 @@ with col_conversacion:
                 st.caption("Mensaje descartado: no se incluirá en la generación.")
             elif mensaje.get("reintentado"):
                 st.caption("Mensaje fallido reintentado.")
+            elif mensaje.get("contexto_reintento"):
+                st.caption("Pregunta original recuperada para el reintento.")
 
     zona_mensaje_actual = st.container()
     placeholder_chat = {
@@ -283,7 +286,30 @@ with col_conversacion:
         st.warning(
             "Hay un mensaje que Gemini no procesó. Reinténtalo o descártalo antes de generar."
         )
-        reintentar = st.button("Reintentar mensaje", disabled=llm is None)
+        confirmar_reintento = True
+        if st.session_state.fase == "tecnico":
+            contexto_disponible = (
+                "pregunta_original" in fallido_actual and "prd_revision" in fallido_actual
+            )
+            if not contexto_disponible:
+                st.warning(
+                    "No se puede recuperar el contexto original de este mensaje. "
+                    "Descártalo y vuelve a formular tu respuesta."
+                )
+                confirmar_reintento = False
+            elif huella_prd(st.session_state.prd) != fallido_actual["prd_revision"]:
+                st.warning("El PRD ha cambiado desde este mensaje. Revisa si sigue siendo aplicable.")
+                st.markdown(
+                    f"**Pregunta original:** {fallido_actual['pregunta_original']}\n\n"
+                    f"**Respuesta pendiente:** {fallido_actual['contenido']}"
+                )
+                confirmar_reintento = st.checkbox(
+                    "Confirmo que la respuesta sigue siendo aplicable al PRD actual",
+                    key="confirmar_reintento_tecnico",
+                )
+        reintentar = st.button(
+            "Reintentar mensaje", disabled=llm is None or not confirmar_reintento
+        )
         if st.button("Descartar mensaje fallido"):
             fallido_actual["pendiente_reenvio"] = False
             fallido_actual["descartado"] = True
@@ -337,15 +363,28 @@ with col_conversacion:
                 and (fase != "especificacion"
                      or m.get("historia") == st.session_state.historia_activa)
             ]
-            historial = convertir_historial(hilo)
             pregunta = next(
                 (m["contenido"] for m in reversed(hilo) if m["rol"] == "assistant"),
                 "",
             )
+            pregunta_recuperada = False
+            if fase == "tecnico" and reintentar:
+                pregunta = fallido_actual["pregunta_original"]
+                if pregunta and (not hilo or hilo[-1]["rol"] != "assistant"
+                                 or hilo[-1]["contenido"] != pregunta):
+                    hilo.append({"rol": "assistant", "contenido": pregunta, "fase": fase})
+                    pregunta_recuperada = True
+            historial = convertir_historial(hilo)
             entrada = {"rol": "user", "contenido": mensaje, "fase": fase}
             if fase == "producto":
                 entrada["prd_pendiente_previo"] = prd_pendiente_previo
                 entrada["tecnico_pendiente_previo"] = tecnico_pendiente_previo
+            elif fase == "tecnico":
+                entrada["pregunta_original"] = pregunta
+                entrada["prd_revision"] = (
+                    fallido_actual["prd_revision"] if reintentar
+                    else huella_prd(st.session_state.prd)
+                )
             elif fase == "especificacion":
                 entrada["historia"] = st.session_state.historia_activa
                 entrada["pendiente_previo"] = pendiente_previo
@@ -395,6 +434,11 @@ with col_conversacion:
             else:
                 respuesta = turno.respuesta if isinstance(turno, TurnoTecnico) else turno
                 if respuesta.strip():
+                    if pregunta_recuperada:
+                        st.session_state.mensajes.insert(-1, {
+                            "rol": "assistant", "contenido": pregunta, "fase": fase,
+                            "contexto_reintento": True,
+                        })
                     if fase == "tecnico":
                         if isinstance(turno, TurnoTecnico) and turno.cambios:
                             entrada["cambios"] = [c.model_dump() for c in turno.cambios]
