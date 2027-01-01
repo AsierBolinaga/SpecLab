@@ -126,18 +126,25 @@ class ArchivoSubido:
 
 def subidas(prd, tecnico=None, especificacion=None):
     """AppTest no admite file_uploader: se sustituye por archivos ya elegidos."""
+    textos = [especificacion] if isinstance(especificacion, str) else especificacion or []
     archivos_por_clave = {
         "subida_prd": ArchivoSubido(prd, "prd.md") if prd else None,
         "subida_tecnico": ArchivoSubido(tecnico, "documento-tecnico.md") if tecnico else None,
-        "subida_especificacion": ArchivoSubido(especificacion, "spec.md") if especificacion else None,
+        "subida_especificacion": [
+            ArchivoSubido(texto, f"spec-{indice}.md")
+            for indice, texto in enumerate(textos, start=1)
+        ],
     }
     return patch("streamlit.file_uploader",
                  side_effect=lambda *args, key, **kwargs: archivos_por_clave[key])
 
 
 class SesionTests(unittest.TestCase):
-    def test_subidas_admiten_un_archivo_por_campo(self):
-        with patch("streamlit.file_uploader", return_value=None) as selector:
+    def test_subidas_admiten_varias_especificaciones(self):
+        with patch(
+            "streamlit.file_uploader",
+            side_effect=lambda *args, key, **kwargs: [] if key == "subida_especificacion" else None,
+        ) as selector:
             app = AppTest.from_file(str(RUTA_APP), default_timeout=90).run()
         self.assertFalse(app.exception, app.exception)
         self.assertEqual(len(selector.call_args_list), 3)
@@ -145,10 +152,11 @@ class SesionTests(unittest.TestCase):
             {llamada.kwargs["key"] for llamada in selector.call_args_list},
             {"subida_prd", "subida_tecnico", "subida_especificacion"},
         )
-        self.assertTrue(
-            all(llamada.kwargs["accept_multiple_files"] is False
-                for llamada in selector.call_args_list)
-        )
+        opciones = {llamada.kwargs["key"]: llamada.kwargs["accept_multiple_files"]
+                    for llamada in selector.call_args_list}
+        self.assertEqual(opciones, {
+            "subida_prd": False, "subida_tecnico": False, "subida_especificacion": True,
+        })
 
     def test_descargas_antes_de_las_previsualizaciones(self):
         app = AppTest.from_file(str(RUTA_APP), default_timeout=90).run()

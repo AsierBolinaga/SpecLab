@@ -129,8 +129,8 @@ def _texto_subido(archivo) -> str:
 
 def aplicar_proyecto(proyecto: ProyectoCargado) -> None:
     """Sustituye la sesión por un proyecto ya validado por completo."""
-    if proyecto.especificacion is not None and proyecto.tecnico is None:
-        raise ValueError("Una especificación cargada necesita un documento técnico.")
+    if proyecto.especificaciones and proyecto.tecnico is None:
+        raise ValueError("Las especificaciones cargadas necesitan un documento técnico.")
     reiniciar_estado()
     estado = st.session_state
     estado.proyecto_id = proyecto.proyecto_id
@@ -166,29 +166,30 @@ def aplicar_proyecto(proyecto: ProyectoCargado) -> None:
             "en el panel de resultados o continúa aquí si quieres revisar la propuesta técnica."
         )
     estado.mensajes = [{"rol": "assistant", "contenido": aviso, "fase": "tecnico"}]
-    if proyecto.especificacion is not None and tecnico is not None:
-        cargada = proyecto.especificacion
-        historia_id = cargada.documento.historia.identificador
+    if proyecto.especificaciones and tecnico is not None:
+        for historia_id, cargada in proyecto.especificaciones.items():
+            estado.mensajes.extend(
+                {**mensaje, "fase": "especificacion", "historia": historia_id}
+                for mensaje in cargada.mensajes
+            )
+            estado.especificaciones[historia_id] = {
+                "documento": cargada.documento,
+                "markdown": especificacion_a_markdown(cargada.documento),
+                "archivo": exportar_especificacion(
+                    cargada.documento, proyecto.proyecto_id, proyecto.prd,
+                    tecnico.documento, cargada.mensajes,
+                ),
+                "prd_revision": huella_prd(proyecto.prd),
+                "tecnico_revision": huella_tecnico(tecnico.documento),
+                "pendiente": False,
+            }
+        historia_id = next(iter(proyecto.especificaciones))
         estado.historia_seleccionada = historia_id
         estado.historia_consultada = historia_id
-        estado.mensajes.extend(
-            {**mensaje, "fase": "especificacion", "historia": historia_id}
-            for mensaje in cargada.mensajes
-        )
-        estado.especificaciones[historia_id] = {
-            "documento": cargada.documento,
-            "markdown": especificacion_a_markdown(cargada.documento),
-            "archivo": exportar_especificacion(
-                cargada.documento, proyecto.proyecto_id, proyecto.prd,
-                tecnico.documento, cargada.mensajes,
-            ),
-            "prd_revision": huella_prd(proyecto.prd),
-            "tecnico_revision": huella_tecnico(tecnico.documento),
-            "pendiente": False,
-        }
+        historias = ", ".join(proyecto.especificaciones)
         estado.mensajes[0]["contenido"] = (
-            f"He cargado el PRD, el documento técnico y la especificación de {historia_id}. "
-            "Puedes preparar su especificación para continuar la entrevista."
+            f"He cargado el PRD, el documento técnico y las especificaciones de {historias}. "
+            "Selecciona una historia y prepara su especificación para continuar la entrevista."
         )
     estado.mensaje_exito = "Proyecto cargado y validado desde Markdown."
 
@@ -637,8 +638,9 @@ hay_trabajo = st.session_state.prd is not None or any(
 with st.sidebar.expander("Retomar proyecto desde Markdown", expanded=not hay_trabajo):
     st.caption(
         "Carga un PRD para continuar con la definición técnica y, opcionalmente, "
-        "un documento técnico y una especificación asociados para retomar una historia. "
-        "Solo se admite un archivo en cada campo. No se necesita la API key."
+        "un documento técnico y varias especificaciones asociadas para retomar historias. "
+        "Se admite un PRD, un documento técnico y una especificación por historia. "
+        "No se necesita la API key."
     )
     archivo_prd = st.file_uploader(
         "PRD (.md)", type=["md"], accept_multiple_files=False, key="subida_prd"
@@ -647,8 +649,8 @@ with st.sidebar.expander("Retomar proyecto desde Markdown", expanded=not hay_tra
         "Documento técnico (.md, opcional)", type=["md"], accept_multiple_files=False,
         key="subida_tecnico",
     )
-    archivo_especificacion = st.file_uploader(
-        "Especificación (.md, opcional)", type=["md"], accept_multiple_files=False,
+    archivos_especificaciones = st.file_uploader(
+        "Especificaciones (.md, opcional)", type=["md"], accept_multiple_files=True,
         key="subida_especificacion",
     )
     reemplazar = True
@@ -668,8 +670,7 @@ if cargar_pulsado:
         proyecto_cargado = cargar_proyecto(
             _texto_subido(archivo_prd),
             _texto_subido(archivo_tecnico) if archivo_tecnico is not None else None,
-            _texto_subido(archivo_especificacion)
-            if archivo_especificacion is not None else None,
+            [_texto_subido(archivo) for archivo in archivos_especificaciones],
         )
     except ErrorCarga as error:
         st.session_state.error = (

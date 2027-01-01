@@ -5,7 +5,7 @@ los datos estructurados. Los visores de Markdown no muestran el comentario. Al
 cargar, el texto visible debe coincidir con el que generan esos datos.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import hashlib
 import json
 import re
@@ -107,7 +107,7 @@ class ProyectoCargado:
     prd: PRD
     ids_reservados: set[str]
     tecnico: TecnicoCargado | None
-    especificacion: EspecificacionCargada | None = None
+    especificaciones: dict[str, EspecificacionCargada] = field(default_factory=dict)
 
 
 def _huella_modelo(modelo: BaseModel) -> str:
@@ -296,7 +296,7 @@ def _con_nombre(nombre: str, lector, texto: str):
 def cargar_proyecto(
     texto_prd: str,
     texto_tecnico: str | None = None,
-    texto_especificacion: str | None = None,
+    textos_especificaciones: list[str] | None = None,
 ) -> ProyectoCargado:
     """Valida todos los archivos antes de devolver nada; no modifica la sesión."""
     prd = _con_nombre("PRD", leer_prd, texto_prd)
@@ -307,7 +307,7 @@ def cargar_proyecto(
         tecnico=None,
     )
     if texto_tecnico is None:
-        if texto_especificacion is not None:
+        if textos_especificaciones:
             raise ErrorCarga("Para cargar una especificación también se necesita el documento técnico.")
         return proyecto
 
@@ -328,24 +328,30 @@ def cargar_proyecto(
         aclaraciones=list(tecnico.aclaraciones),
         fuentes_recuperadas=[fuente.model_dump() for fuente in tecnico.fuentes_recuperadas],
     )
-    if texto_especificacion is not None:
+    for indice, texto_especificacion in enumerate(textos_especificaciones or [], start=1):
+        nombre = f"Especificación {indice}"
         especificacion = _con_nombre(
-            "Especificación", leer_especificacion, texto_especificacion
+            nombre, leer_especificacion, texto_especificacion
         )
         if especificacion.proyecto != prd.proyecto:
-            raise ErrorCarga("La especificación pertenece a otro proyecto.")
+            raise ErrorCarga(f"{nombre}: pertenece a otro proyecto.")
         if especificacion.prd_revision != huella_prd(prd.prd):
-            raise ErrorCarga("La especificación se generó con otra revisión del PRD.")
+            raise ErrorCarga(f"{nombre}: se generó con otra revisión del PRD.")
         if especificacion.tecnico_revision != huella_tecnico(tecnico.documento):
-            raise ErrorCarga("La especificación se generó con otra revisión del documento técnico.")
+            raise ErrorCarga(f"{nombre}: se generó con otra revisión del documento técnico.")
         historia = next(
             (h for h in prd.prd.historias_usuario
              if h.identificador == especificacion.especificacion.historia.identificador),
             None,
         )
         if historia is None or historia != especificacion.especificacion.historia:
-            raise ErrorCarga("La historia de la especificación no coincide con el PRD.")
-        proyecto.especificacion = EspecificacionCargada(
+            raise ErrorCarga(f"{nombre}: la historia no coincide con el PRD.")
+        if historia.identificador in proyecto.especificaciones:
+            raise ErrorCarga(
+                f"{nombre}: hay varias especificaciones para {historia.identificador}. "
+                "Carga solo una versión por historia."
+            )
+        proyecto.especificaciones[historia.identificador] = EspecificacionCargada(
             documento=especificacion.especificacion,
             mensajes=[mensaje.model_dump() for mensaje in especificacion.mensajes],
         )

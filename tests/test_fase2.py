@@ -103,9 +103,9 @@ class EspecificacionTests(unittest.TestCase):
         ]
         archivo = exportar_especificacion(especificacion(), PROYECTO, prd, tecnico, mensajes)
         texto_prd, texto_tecnico = archivos()
-        cargado = cargar_proyecto(texto_prd, texto_tecnico, archivo)
-        self.assertEqual(cargado.especificacion.documento, especificacion())
-        self.assertEqual(cargado.especificacion.mensajes, mensajes)
+        cargado = cargar_proyecto(texto_prd, texto_tecnico, [archivo])
+        self.assertEqual(cargado.especificaciones["HU-01"].documento, especificacion())
+        self.assertEqual(cargado.especificaciones["HU-01"].mensajes, mensajes)
 
         otros = archivos(prd_ejemplo("3 segundos"))
         otro_tecnico = tecnico.model_copy(update={"contexto_restricciones": "Otro contexto."})
@@ -130,7 +130,35 @@ class EspecificacionTests(unittest.TestCase):
         ]
         for prd_texto, tecnico_texto, spec_texto, motivo in casos:
             with self.subTest(motivo=motivo), self.assertRaisesRegex(ErrorCarga, motivo):
-                cargar_proyecto(prd_texto, tecnico_texto, spec_texto)
+                cargar_proyecto(prd_texto, tecnico_texto, [spec_texto])
+
+    def test_varias_especificaciones_y_duplicados(self):
+        prd = prd_ejemplo()
+        tecnico = tecnico_ejemplo()
+        primero = exportar_especificacion(
+            especificacion(prd.historias_usuario[0]), PROYECTO, prd, tecnico,
+            [{"rol": "user", "contenido": "Respuesta HU-01"}],
+        )
+        segundo = exportar_especificacion(
+            especificacion(prd.historias_usuario[1]), PROYECTO, prd, tecnico,
+            [{"rol": "user", "contenido": "Respuesta HU-03"}],
+        )
+        prd_texto, tecnico_texto = archivos()
+        cargado = cargar_proyecto(prd_texto, tecnico_texto, [primero, segundo])
+        self.assertEqual(list(cargado.especificaciones), ["HU-01", "HU-03"])
+        self.assertEqual(cargado.especificaciones["HU-01"].mensajes[0]["contenido"],
+                         "Respuesta HU-01")
+        self.assertEqual(cargado.especificaciones["HU-03"].mensajes[0]["contenido"],
+                         "Respuesta HU-03")
+        with self.assertRaisesRegex(ErrorCarga, "Especificación 2:.*HU-01"):
+            cargar_proyecto(prd_texto, tecnico_texto, [primero, primero])
+        with self.assertRaisesRegex(ErrorCarga, "Especificación 2:.*parece editado"):
+            cargar_proyecto(
+                prd_texto, tecnico_texto,
+                [primero, segundo.replace("Mostrar el contador acordado.", "Editado.", 1)],
+            )
+        with self.assertRaisesRegex(ErrorCarga, "documento técnico"):
+            cargar_proyecto(prd_texto, None, [primero, segundo])
 
 
 class SesionEspecificacionTests(unittest.TestCase):
@@ -190,26 +218,37 @@ class SesionEspecificacionTests(unittest.TestCase):
         self.assertTrue(any("Hay cambios pendientes" in aviso.value for aviso in app.warning))
 
         nuevo = AppTest.from_file(str(RUTA_APP), default_timeout=90).run()
-        with subidas(*archivos(), especificacion=archivo):
+        with subidas(*archivos(), especificacion=[archivo, archivo_segundo]):
             nuevo.run()
             boton(nuevo, "Cargar proyecto").click().run()
         self.assertFalse(nuevo.exception, nuevo.exception)
         self.assertEqual(nuevo.selectbox(key="historia_seleccionada").value, "HU-01")
+        self.assertEqual(set(nuevo.session_state["especificaciones"]), {"HU-01", "HU-03"})
         self.assertEqual(nuevo.session_state["especificaciones"]["HU-01"]["archivo"], archivo)
+        self.assertEqual(nuevo.session_state["especificaciones"]["HU-03"]["archivo"],
+                         archivo_segundo)
         self.assertTrue(any(
             m.get("historia") == "HU-01" and m["contenido"] == "Mostrar siempre el contador"
             for m in nuevo.session_state["mensajes"]
         ))
+        nuevo.selectbox(key="historia_seleccionada").set_value("HU-03").run()
+        boton(nuevo, "Preparar especificación").click().run()
+        self.assertTrue(any(m.value == "Avisar de desconexiones" for m in nuevo.markdown))
+        self.assertFalse(any(m.value == "Mostrar siempre el contador" for m in nuevo.markdown))
         previo = nuevo.session_state["proyecto_id"]
-        with subidas(*archivos(), especificacion=archivo.replace(
-            "Mostrar el contador acordado.", "Texto editado.", 1
-        )):
+        with subidas(*archivos(), especificacion=[
+            archivo,
+            archivo_segundo.replace("Mostrar el contador acordado.", "Texto editado.", 1),
+        ]):
             nuevo.run()
             nuevo.checkbox[0].check().run()
             boton(nuevo, "Cargar proyecto").click().run()
+        self.assertIn("Especificación 2", nuevo.session_state["error"])
         self.assertIn("parece editado", nuevo.session_state["error"])
         self.assertEqual(nuevo.session_state["proyecto_id"], previo)
         self.assertEqual(nuevo.session_state["especificaciones"]["HU-01"]["archivo"], archivo)
+        self.assertEqual(nuevo.session_state["especificaciones"]["HU-03"]["archivo"],
+                         archivo_segundo)
 
         tecnico_nuevo = tecnico_ejemplo().model_copy(update={"contexto_restricciones": "Cambio"})
         nuevo.session_state["documento_tecnico"] = tecnico_nuevo
