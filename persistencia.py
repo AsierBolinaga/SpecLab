@@ -16,17 +16,19 @@ import zlib
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from esquemas import DocumentoTecnico, Especificacion, EstadoDecision, PRD, normalizar_tema
+from esquemas import DocumentoTecnico, Especificacion, EstadoDecision, Plan, PRD, normalizar_tema
 from exportadores import (
     documento_tecnico_a_markdown,
     especificacion_a_markdown,
     historias_a_csv,
     nombre_archivo_especificacion,
+    nombre_archivo_plan,
     nombre_archivo_proyecto,
+    plan_a_markdown,
     prd_a_markdown,
     prefijo_proyecto,
 )
-from validacion import ErrorDocumento, ids_prd, validar_especificacion, validar_prd, validar_tecnico
+from validacion import ErrorDocumento, ids_prd, validar_especificacion, validar_plan, validar_prd, validar_tecnico
 
 FORMATO = "speclab"
 VERSION = 1
@@ -35,10 +37,11 @@ _FIN = "-->"
 _PATRON_ID = re.compile(r"(?:CU|HU)-(?:0[1-9]|[1-9][0-9]+)")
 _PATRON_RF = re.compile(r"RF-(?:00[1-9]|0[1-9][0-9]|[1-9][0-9]{2,})")
 _NOMBRES = {"prd": "un PRD", "tecnico": "un documento técnico",
-            "especificacion": "una especificación"}
+            "especificacion": "una especificación", "plan": "un plan"}
 _LIMITE_ZIP = 50 * 1024 * 1024
 _MAX_ARCHIVOS_ZIP = 1000
 _PATRON_SPEC_ZIP = re.compile(r"(?:\w{1,60}_)?[0-9]{3,}_[a-z0-9_]+_spec\.md")
+_PATRON_PLAN_ZIP = re.compile(r"(?:\w{1,60}_)?[0-9]{3,}_[a-z0-9_]+_plan\.md")
 _PATRON_PREFIJO_ZIP = re.compile(r"\w{1,60}")
 
 
@@ -104,6 +107,16 @@ class _DatosEspecificacion(_Cabecera):
     ids_retirados: list[str] = Field(default_factory=list)
 
 
+class _DatosPlan(_Cabecera):
+    tipo: Literal["plan"] = "plan"
+    prd_revision: str = Field(min_length=1)
+    tecnico_revision: str = Field(min_length=1)
+    especificacion_revision: str = Field(min_length=1)
+    plan: Plan
+    mensajes: list[MensajeEspecificacion]
+    fuentes_recuperadas: list[FuenteGuardada]
+
+
 @dataclass
 class TecnicoCargado:
     documento: DocumentoTecnico
@@ -120,6 +133,13 @@ class EspecificacionCargada:
 
 
 @dataclass
+class PlanCargado:
+    documento: Plan
+    mensajes: list[dict]
+    fuentes_recuperadas: list[dict]
+
+
+@dataclass
 class ProyectoCargado:
     proyecto_id: str
     prd: PRD
@@ -128,6 +148,7 @@ class ProyectoCargado:
     especificaciones: dict[str, EspecificacionCargada] = field(default_factory=dict)
     historias_csv: str | None = None
     nombre_proyecto: str | None = None
+    planes: dict[str, PlanCargado] = field(default_factory=dict)
 
 
 def _huella_modelo(modelo: BaseModel) -> str:
@@ -147,6 +168,10 @@ def huella_prd(prd: PRD) -> str:
 
 def huella_tecnico(documento: DocumentoTecnico) -> str:
     return _huella_modelo(documento)
+
+
+def huella_especificacion(especificacion: Especificacion) -> str:
+    return _huella_modelo(especificacion)
 
 
 def _componer(markdown: str, datos: BaseModel) -> str:
@@ -219,6 +244,19 @@ def exportar_especificacion(
         ids_retirados=sorted(set(ids_reservados) - activos),
     )
     return _componer(especificacion_a_markdown(especificacion), datos)
+
+
+def exportar_plan(
+    plan: Plan, proyecto_id: str, prd: PRD, tecnico: DocumentoTecnico,
+    especificacion: Especificacion, mensajes: list[dict], fuentes_recuperadas: list[dict],
+) -> str:
+    datos = _DatosPlan(
+        proyecto=proyecto_id, prd_revision=huella_prd(prd),
+        tecnico_revision=huella_tecnico(tecnico),
+        especificacion_revision=huella_especificacion(especificacion),
+        plan=plan, mensajes=mensajes, fuentes_recuperadas=fuentes_recuperadas,
+    )
+    return _componer(plan_a_markdown(plan), datos)
 
 
 def _normalizar(texto: str) -> str:
@@ -338,6 +376,18 @@ def leer_especificacion(texto: str) -> _DatosEspecificacion:
     return datos
 
 
+def leer_plan(texto: str) -> _DatosPlan:
+    visible, datos = _leer(texto, "plan", _DatosPlan)
+    try:
+        validar_plan(datos.plan, datos.plan.historia, [f.source for f in datos.fuentes_recuperadas])
+    except ErrorDocumento as error:
+        raise ErrorCarga(f"el plan no es válido: {error}") from None
+    if any(not mensaje.contenido.strip() for mensaje in datos.mensajes):
+        raise ErrorCarga("la entrevista contiene un mensaje vacío.")
+    _comprobar_texto(visible, plan_a_markdown(datos.plan))
+    return datos
+
+
 def _con_nombre(nombre: str, lector, texto: str):
     try:
         return lector(texto)
@@ -349,6 +399,7 @@ def cargar_proyecto(
     texto_prd: str,
     texto_tecnico: str | None = None,
     textos_especificaciones: list[str] | None = None,
+    textos_planes: list[str] | None = None,
 ) -> ProyectoCargado:
     """Valida todos los archivos antes de devolver nada; no modifica la sesión."""
     prd = _con_nombre("PRD", leer_prd, texto_prd)
@@ -360,8 +411,8 @@ def cargar_proyecto(
         nombre_proyecto=prd.nombre_proyecto,
     )
     if texto_tecnico is None:
-        if textos_especificaciones:
-            raise ErrorCarga("Para cargar una especificación también se necesita el documento técnico.")
+        if textos_especificaciones or textos_planes:
+            raise ErrorCarga("Para cargar especificaciones o planes también se necesita el documento técnico.")
         return proyecto
 
     tecnico = _con_nombre("Documento técnico", leer_tecnico, texto_tecnico)
@@ -412,6 +463,30 @@ def cargar_proyecto(
                 for requisito in especificacion.especificacion.requisitos_funcionales
             },
         )
+    for indice, texto_plan in enumerate(textos_planes or [], start=1):
+        nombre = f"Plan {indice}"
+        plan = _con_nombre(nombre, leer_plan, texto_plan)
+        if plan.proyecto != prd.proyecto:
+            raise ErrorCarga(f"{nombre}: pertenece a otro proyecto.")
+        if plan.prd_revision != huella_prd(prd.prd):
+            raise ErrorCarga(f"{nombre}: se generó con otra revisión del PRD.")
+        if plan.tecnico_revision != huella_tecnico(tecnico.documento):
+            raise ErrorCarga(f"{nombre}: se generó con otra revisión del documento técnico.")
+        identificador = plan.plan.historia.identificador
+        especificacion = proyecto.especificaciones.get(identificador)
+        if especificacion is None:
+            raise ErrorCarga(f"{nombre}: necesita la especificación de {identificador}.")
+        if plan.plan.historia != especificacion.documento.historia:
+            raise ErrorCarga(f"{nombre}: la historia no coincide con la especificación.")
+        if plan.especificacion_revision != huella_especificacion(especificacion.documento):
+            raise ErrorCarga(f"{nombre}: se generó con otra revisión de la especificación.")
+        if identificador in proyecto.planes:
+            raise ErrorCarga(f"{nombre}: hay varios planes para {identificador}.")
+        proyecto.planes[identificador] = PlanCargado(
+            documento=plan.plan,
+            mensajes=[mensaje.model_dump() for mensaje in plan.mensajes],
+            fuentes_recuperadas=[fuente.model_dump() for fuente in plan.fuentes_recuperadas],
+        )
     return proyecto
 
 
@@ -420,20 +495,30 @@ def exportar_proyecto_zip(
     texto_tecnico: str | None,
     especificaciones: dict[str, str],
     historias_csv: str | None = None,
+    *, planes: dict[str, str] | None = None,
 ) -> bytes:
     """Crea un ZIP solo cuando todos sus documentos pueden recuperarse juntos."""
     try:
-        proyecto = cargar_proyecto(texto_prd, texto_tecnico, list(especificaciones.values()))
+        proyecto = cargar_proyecto(
+            texto_prd, texto_tecnico, list(especificaciones.values()), list((planes or {}).values())
+        )
     except ErrorCarga as error:
         coincidencia = re.match(r"Especificación (\d+):", str(error))
         if coincidencia:
             indice = int(coincidencia.group(1)) - 1
             historia = list(especificaciones)[indice]
             raise ErrorCarga(f"{historia}: {error}") from None
+        coincidencia = re.match(r"Plan (\d+):", str(error))
+        if coincidencia:
+            indice = int(coincidencia.group(1)) - 1
+            historia = list(planes or {})[indice]
+            raise ErrorCarga(f"{historia}: {error}") from None
         raise
 
     if list(especificaciones) != list(proyecto.especificaciones):
         raise ErrorCarga("Las especificaciones no coinciden con sus historias.")
+    if list(planes or {}) != list(proyecto.planes):
+        raise ErrorCarga("Los planes no coinciden con sus historias.")
     if historias_csv is not None and historias_csv != historias_a_csv(proyecto.prd):
         raise ErrorCarga("El CSV de historias no corresponde al PRD actual.")
 
@@ -444,6 +529,11 @@ def exportar_proyecto_zip(
         especificaciones.items(), proyecto.especificaciones.values()
     ):
         nombre = nombre_archivo_especificacion(cargada.documento.historia)
+        if nombre in archivos:
+            raise ErrorCarga(f"El nombre del archivo de {identificador} está duplicado.")
+        archivos[nombre] = texto
+    for (identificador, texto), cargada in zip((planes or {}).items(), proyecto.planes.values()):
+        nombre = nombre_archivo_plan(cargada.documento.historia)
         if nombre in archivos:
             raise ErrorCarga(f"El nombre del archivo de {identificador} está duplicado.")
         archivos[nombre] = texto
@@ -490,6 +580,7 @@ def cargar_proyecto_zip(contenido: bytes) -> ProyectoCargado:
                         ("prd.md", "documento técnico.md", "documento-tecnico.md",
                          "historias-usuario.csv"))
                     or _PATRON_SPEC_ZIP.fullmatch(nombre)
+                    or _PATRON_PLAN_ZIP.fullmatch(nombre)
                 ):
                     raise ErrorCarga(f"El ZIP contiene un archivo no reconocido: {nombre}.")
                 if entrada.flag_bits & 1:
@@ -515,9 +606,11 @@ def cargar_proyecto_zip(contenido: bytes) -> ProyectoCargado:
     if nombre_prd is None:
         raise ErrorCarga("El ZIP no contiene prd.md.")
     nombres_spec = [nombre for nombre in archivos if _PATRON_SPEC_ZIP.fullmatch(nombre)]
+    nombres_plan = [nombre for nombre in archivos if _PATRON_PLAN_ZIP.fullmatch(nombre)]
     proyecto = cargar_proyecto(
         archivos[nombre_prd], archivos[nombre_tecnico] if nombre_tecnico is not None else None,
         [archivos[nombre] for nombre in nombres_spec],
+        [archivos[nombre] for nombre in nombres_plan],
     )
 
     def nombre_esperado(base: str) -> set[str]:
@@ -533,6 +626,9 @@ def cargar_proyecto_zip(contenido: bytes) -> ProyectoCargado:
             raise ErrorCarga(f"El nombre {nombre} no corresponde al proyecto.")
     for nombre, cargada in zip(nombres_spec, proyecto.especificaciones.values()):
         if nombre not in nombre_esperado(nombre_archivo_especificacion(cargada.documento.historia)):
+            raise ErrorCarga(f"El nombre {nombre} no corresponde a su historia.")
+    for nombre, cargada in zip(nombres_plan, proyecto.planes.values()):
+        if nombre not in nombre_esperado(nombre_archivo_plan(cargada.documento.historia)):
             raise ErrorCarga(f"El nombre {nombre} no corresponde a su historia.")
     csv = archivos[nombre_csv] if nombre_csv is not None else None
     if csv is not None and csv != historias_a_csv(proyecto.prd):

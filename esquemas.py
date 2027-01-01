@@ -88,6 +88,23 @@ class BorradorEspecificacion(BaseModel):
     supuestos_pendientes: list[str]
 
 
+class BorradorPlan(BaseModel):
+    """Propuesta de implementación de una historia."""
+
+    resumen: str
+    contexto_tecnico: str
+    componentes: list[str]
+    fases: list[str]
+    dependencias: list[str]
+    verificacion: list[str]
+    supuestos_pendientes: list[str]
+    fuentes: list[DocumentoTecnico.FuenteTecnica]
+
+
+class Plan(BorradorPlan):
+    historia: PRD.HistoriaUsuario
+
+
 EstadoDecision = Literal["confirmada", "por evaluar", "pendiente", "descartada"]
 
 

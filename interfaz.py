@@ -3,10 +3,11 @@
 import streamlit as st
 
 from estado import aplicar_proyecto
-from exportadores import nombre_archivo_especificacion, prefijo_proyecto, secciones_markdown
+from exportadores import nombre_archivo_especificacion, nombre_archivo_plan, prefijo_proyecto, secciones_markdown
 from flujo import (
     aceptar_revision_especificacion, cambiar_historia, documentos_base_vigentes,
-    preparar_historia, revision_especificacion_vigente,
+    especificacion_vigente, plan_vigente, preparar_historia, preparar_plan,
+    revision_especificacion_vigente,
 )
 from persistencia import (
     ErrorCarga, cargar_proyecto, cargar_proyecto_zip, exportar_proyecto_zip,
@@ -43,7 +44,7 @@ def mostrar_carga() -> None:
     with st.sidebar.expander("Retomar proyecto desde Markdown o ZIP", expanded=not hay_trabajo):
         st.caption(
             "Carga un PRD para continuar con la definición técnica y, opcionalmente, "
-            "un documento técnico y varias especificaciones asociadas para retomar historias. "
+            "un documento técnico, especificaciones y planes para retomar historias. "
             "También puedes cargar un ZIP descargado de SpecLab. No se necesita la API key."
         )
         formato_carga = st.radio(
@@ -54,13 +55,14 @@ def mostrar_carga() -> None:
         archivo_prd = None
         archivo_tecnico = None
         archivos_especificaciones = []
+        archivos_planes = []
         if formato_carga == "ZIP":
             archivo_zip = st.file_uploader(
                 "Proyecto (.zip)", type=["zip"], key="subida_zip",
                 on_change=_desconfirmar_carga,
             )
         else:
-            st.caption("Se admite un PRD, un documento técnico y una especificación por historia.")
+            st.caption("Se admite un PRD, un documento técnico y una especificación y un plan por historia.")
             archivo_prd = st.file_uploader(
                 "PRD (.md)", type=["md"], accept_multiple_files=False, key="subida_prd",
                 on_change=_desconfirmar_carga,
@@ -72,6 +74,10 @@ def mostrar_carga() -> None:
             archivos_especificaciones = st.file_uploader(
                 "Especificaciones (.md, opcional)", type=["md"], accept_multiple_files=True,
                 key="subida_especificacion", on_change=_desconfirmar_carga,
+            )
+            archivos_planes = st.file_uploader(
+                "Planes (.md, opcional)", type=["md"], accept_multiple_files=True,
+                key="subida_plan", on_change=_desconfirmar_carga,
             )
         reemplazar = True
         if hay_trabajo:
@@ -97,6 +103,7 @@ def mostrar_carga() -> None:
                     _texto_subido(archivo_prd),
                     _texto_subido(archivo_tecnico) if archivo_tecnico is not None else None,
                     [_texto_subido(archivo) for archivo in archivos_especificaciones],
+                    [_texto_subido(archivo) for archivo in archivos_planes],
                 )
             else:
                 raise ErrorCarga("Selecciona un archivo para cargar el proyecto.")
@@ -148,6 +155,14 @@ def mostrar_resultados(nombre_valido: bool) -> None:
                 if st.button("Preparar especificación", use_container_width=True):
                     preparar_historia(elegida)
                     st.rerun()
+            if st.session_state.fase != "plan" or st.session_state.historia_activa != elegida:
+                if st.button(
+                    "Preparar plan", disabled=not especificacion_vigente(elegida),
+                    help="Necesita una especificación vigente de esta historia.",
+                    use_container_width=True,
+                ):
+                    preparar_plan(elegida)
+                    st.rerun()
             st.markdown(
                 f"**Caso de uso:** {historia.caso_uso_asociado}\n\n{historia.enunciado}"
             )
@@ -164,6 +179,7 @@ def mostrar_resultados(nombre_valido: bool) -> None:
     st.divider()
     st.subheader("Archivos generados")
     especificacion_actual = st.session_state.especificaciones.get(elegida)
+    plan_actual = st.session_state.planes.get(elegida)
     revision = st.session_state.especificaciones_en_revision.get(elegida)
     if revision is not None:
         st.warning(
@@ -211,6 +227,13 @@ def mostrar_resultados(nombre_valido: bool) -> None:
             key="descargar_especificacion",
             disabled=not nombre_valido,
         )
+    if plan_actual is not None:
+        st.download_button(
+            "Descargar plan (.md)", data=plan_actual["archivo"],
+            file_name=nombre_descarga(nombre_archivo_plan(plan_actual["documento"].historia)),
+            mime="text/markdown; charset=utf-8", key="descargar_plan",
+            disabled=not nombre_valido,
+        )
     if (
         st.session_state.prd_markdown
         and st.session_state.historias_csv
@@ -233,6 +256,8 @@ def mostrar_resultados(nombre_valido: bool) -> None:
                 {identificador: datos["archivo"]
                  for identificador, datos in st.session_state.especificaciones.items()},
                 st.session_state.historias_csv,
+                planes={identificador: datos["archivo"]
+                        for identificador, datos in st.session_state.planes.items()},
             )
         except ErrorCarga as error:
             st.warning(
@@ -269,6 +294,20 @@ def mostrar_resultados(nombre_valido: bool) -> None:
                 file_name=nombre_descarga(nombre_archivo_especificacion(datos["documento"].historia)),
                 mime="text/markdown; charset=utf-8",
                 key=f"descargar_archivada_{identificador}",
+                disabled=not nombre_valido,
+            )
+
+    if st.session_state.planes_archivados:
+        st.subheader("Planes archivados")
+        st.caption(
+            "Los planes de historias eliminadas quedan fuera del ZIP y se perderán al terminar "
+            "la sesión. Para importarlos necesitarás sus documentos de partida originales."
+        )
+        for identificador, datos in st.session_state.planes_archivados.items():
+            st.download_button(
+                f"Descargar plan archivado de {identificador} (.md)", data=datos["archivo"],
+                file_name=nombre_descarga(nombre_archivo_plan(datos["documento"].historia)),
+                mime="text/markdown; charset=utf-8", key=f"descargar_plan_archivado_{identificador}",
                 disabled=not nombre_valido,
             )
 
@@ -313,6 +352,19 @@ def mostrar_resultados(nombre_valido: bool) -> None:
                 "Se muestra y descarga la última especificación válida; vuelve a generarla."
             )
         previsualizar_documento(especificacion_actual["markdown"])
+
+    if plan_actual is not None:
+        st.divider()
+        if not plan_vigente(elegida):
+            st.warning(
+                "El plan tiene cambios pendientes o sus documentos de partida han cambiado. "
+                "Se muestra la última versión válida; vuelve a generar el plan."
+            )
+        previsualizar_documento(plan_actual["markdown"])
+        st.subheader("Fuentes recuperadas para el plan")
+        for fuente in plan_actual["fuentes_recuperadas"]:
+            with st.expander(f"{fuente['source']} · fragmento {fuente['chunk_index']} · plan"):
+                st.markdown(fuente["contenido"])
 
     st.subheader("Fuentes recuperadas")
     if st.session_state.fuentes_recuperadas:

@@ -7,7 +7,7 @@ import unicodedata
 
 from markdown_it import MarkdownIt
 
-from esquemas import DocumentoTecnico, Especificacion, PRD
+from esquemas import DocumentoTecnico, Especificacion, Plan, PRD
 
 
 def secciones_markdown(markdown: str) -> tuple[str, list[tuple[str, str]]]:
@@ -194,6 +194,29 @@ def nombre_archivo_especificacion(historia: PRD.HistoriaUsuario) -> str:
     titulo = re.sub(r"[^a-z0-9]+", "_", titulo).strip("_")[:100].rstrip("_") or "historia"
     numero = int(historia.identificador.removeprefix("HU-"))
     return f"{numero:03d}_{titulo}_spec.md"
+
+
+def nombre_archivo_plan(historia: PRD.HistoriaUsuario) -> str:
+    return nombre_archivo_especificacion(historia).removesuffix("_spec.md") + "_plan.md"
+
+
+def plan_a_markdown(plan: Plan) -> str:
+    historia = plan.historia
+    lineas = [
+        f"# Plan · {historia.identificador} · {historia.titulo}", "",
+        f"[Especificación]({nombre_archivo_especificacion(historia)})", "",
+        "## Resumen", "", plan.resumen, "",
+        "## Contexto técnico", "", plan.contexto_tecnico, "",
+        "## Componentes afectados", "", *(f"- {item}" for item in plan.componentes), "",
+        "## Fases", "", *(f"{i}. {item}" for i, item in enumerate(plan.fases, 1)), "",
+        "## Dependencias", "", *(f"- {item}" for item in plan.dependencias or ["Ninguna indicada."]), "",
+        "## Verificación", "", *(f"- {item}" for item in plan.verificacion), "",
+        "## Supuestos y cuestiones pendientes", "",
+        *(f"- {item}" for item in plan.supuestos_pendientes or ["Ninguno indicado."]), "",
+        "## Fuentes técnicas", "",
+        *(f"- **{fuente.fuente}:** {fuente.uso}" for fuente in plan.fuentes),
+    ]
+    return "\n".join(lineas).rstrip() + "\n"
 
 
 def prefijo_proyecto(nombre: str) -> str:

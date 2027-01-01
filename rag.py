@@ -6,7 +6,7 @@ from langchain_core.documents import Document
 from langchain_google_genai import GoogleGenerativeAIEmbeddings
 
 from config import CHROMA_DB_PATH, COLLECTION_NAME, EMBEDDING_MODEL
-from esquemas import PRD
+from esquemas import DocumentoTecnico, Especificacion, PRD
 
 
 def construir_consulta_tecnica(prd: PRD, preferencias: list[str]) -> str:
@@ -21,6 +21,18 @@ def construir_consulta_tecnica(prd: PRD, preferencias: list[str]) -> str:
     if preferencias:
         secciones.append("Preferencias técnicas: " + "; ".join(preferencias))
     return "\n".join(secciones)
+
+
+def construir_consulta_plan(especificacion: Especificacion, tecnico: DocumentoTecnico) -> str:
+    return "\n".join([
+        "Documentación técnica para implementar y verificar esta historia.",
+        f"Historia: {especificacion.historia.titulo}. {especificacion.historia.enunciado}",
+        f"Alcance: {especificacion.alcance}",
+        "Requisitos: " + "; ".join(r.descripcion for r in especificacion.requisitos_funcionales),
+        "Tecnologías y estado: " + "; ".join(
+            f"{t.nombre} ({t.estado}): {t.funcion}" for t in tecnico.tecnologias
+        ),
+    ])
 
 
 def formatear_contexto_recuperado(documentos: list[Document]) -> str:

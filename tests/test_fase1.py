@@ -167,6 +167,7 @@ def subidas(prd, tecnico=None, especificacion=None):
             ArchivoSubido(texto, f"spec-{indice}.md")
             for indice, texto in enumerate(textos, start=1)
         ],
+        "subida_plan": [],
     }
     return patch("streamlit.file_uploader",
                  side_effect=lambda *args, key, **kwargs: archivos_por_clave[key])

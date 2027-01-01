@@ -21,13 +21,14 @@ import indexador
 import rag
 from entrevista import contexto_generador, resumir_decisiones
 from esquemas import PRD
-from exportadores import documento_tecnico_a_markdown, especificacion_a_markdown, prd_a_markdown
+from exportadores import documento_tecnico_a_markdown, especificacion_a_markdown, plan_a_markdown, prd_a_markdown
 from persistencia import (
-    exportar_especificacion, exportar_prd, exportar_tecnico, huella_prd, huella_tecnico,
+    exportar_especificacion, exportar_plan, exportar_prd, exportar_tecnico,
+    huella_especificacion, huella_prd, huella_tecnico,
 )
 from validacion import (
     ErrorDocumento, cambios_ambiguos_requisitos, ids_prd, resumir_cambios_prd,
-    validar_especificacion,
+    validar_especificacion, validar_plan,
 )
 
 logger = logging.getLogger("speclab")
@@ -66,12 +67,29 @@ def preparar_historia(identificador: str) -> None:
         })
 
 
+def preparar_plan(identificador: str) -> None:
+    if not especificacion_vigente(identificador):
+        raise ValueError("Se necesita una especificación vigente para preparar el plan.")
+    st.session_state.fase = "plan"
+    st.session_state.historia_activa = identificador
+    st.session_state.error = None
+    if not any(m["fase"] == "plan" and m.get("historia") == identificador
+               for m in st.session_state.mensajes):
+        st.session_state.mensajes.append({
+            "rol": "assistant", "fase": "plan", "historia": identificador,
+            "contenido": (
+                f"Vamos a planificar {identificador}. ¿Hay restricciones de implementación, "
+                "integración o verificación que debamos tener en cuenta?"
+            ),
+        })
+
+
 def cambiar_historia() -> None:
     seleccionada = st.session_state.historia_seleccionada
     st.session_state.historia_consultada = seleccionada
     if seleccionada is not None:
         preparar_historia(seleccionada)
-    elif st.session_state.fase == "especificacion":
+    elif st.session_state.fase in ("especificacion", "plan"):
         st.session_state.fase = "tecnico"
         st.session_state.historia_activa = None
 
@@ -80,7 +98,7 @@ def mensaje_pendiente(fase: str, historia: str | None = None) -> dict | None:
     return next((
         mensaje for mensaje in st.session_state.mensajes
         if mensaje["fase"] == fase
-        and (fase != "especificacion" or mensaje.get("historia") == historia)
+        and (fase not in ("especificacion", "plan") or mensaje.get("historia") == historia)
         and mensaje.get("pendiente_reenvio")
     ), None)
 
@@ -94,6 +112,33 @@ def documentos_base_vigentes() -> bool:
         and st.session_state.inicio_edicion is None
         and mensaje_pendiente("producto") is None
         and mensaje_pendiente("tecnico") is None
+    )
+
+
+def especificacion_vigente(identificador: str | None) -> bool:
+    especificacion = st.session_state.especificaciones.get(identificador)
+    if not documentos_base_vigentes() or especificacion is None:
+        return False
+    return bool(
+        not especificacion["pendiente"]
+        and identificador not in st.session_state.especificaciones_en_revision
+        and mensaje_pendiente("especificacion", identificador) is None
+        and especificacion["prd_revision"] == huella_prd(st.session_state.prd)
+        and especificacion["tecnico_revision"] == huella_tecnico(st.session_state.documento_tecnico)
+    )
+
+
+def plan_vigente(identificador: str | None) -> bool:
+    plan = st.session_state.planes.get(identificador)
+    if plan is None or not especificacion_vigente(identificador):
+        return False
+    return bool(
+        not plan["pendiente"] and mensaje_pendiente("plan", identificador) is None
+        and plan["prd_revision"] == huella_prd(st.session_state.prd)
+        and plan["tecnico_revision"] == huella_tecnico(st.session_state.documento_tecnico)
+        and plan["especificacion_revision"] == huella_especificacion(
+            st.session_state.especificaciones[identificador]["documento"]
+        )
     )
 
 
@@ -114,6 +159,9 @@ def archivar_especificaciones_retiradas(nuevo_prd: PRD) -> None:
     for identificador in list(st.session_state.especificaciones_en_revision):
         if identificador not in historias_vigentes:
             st.session_state.especificaciones_en_revision.pop(identificador)
+    for identificador in list(st.session_state.planes):
+        if identificador not in historias_vigentes:
+            st.session_state.planes_archivados[identificador] = st.session_state.planes.pop(identificador)
 
 
 def mensajes_especificacion(identificador: str) -> list[dict]:
@@ -123,6 +171,14 @@ def mensajes_especificacion(identificador: str) -> list[dict]:
         if mensaje["fase"] == "especificacion"
         and mensaje.get("historia") == identificador
         and not mensaje.get("fallido")
+    ]
+
+
+def mensajes_plan(identificador: str) -> list[dict]:
+    return [
+        {"rol": m["rol"], "contenido": m["contenido"]}
+        for m in st.session_state.mensajes
+        if m["fase"] == "plan" and m.get("historia") == identificador and not m.get("fallido")
     ]
 
 
@@ -426,4 +482,67 @@ def generar_especificacion_sesion(llm, historia_activa: PRD.HistoriaUsuario) -> 
             st.session_state.mensaje_exito = (
                 f"Especificación de {historia_activa.identificador} generada y validada."
             )
+    st.rerun()
+
+
+def generar_plan_sesion(llm, historia_activa: PRD.HistoriaUsuario, api_key: str, k: int) -> None:
+    identificador = historia_activa.identificador
+    if not especificacion_vigente(identificador) or mensaje_pendiente("plan", identificador):
+        st.session_state.error = "El plan necesita una especificación vigente y una entrevista sin mensajes pendientes."
+        st.rerun()
+    st.session_state.error = None
+    st.session_state.mensaje_exito = None
+    especificacion = st.session_state.especificaciones[identificador]
+    anterior = st.session_state.planes.get(identificador)
+    mensajes = mensajes_plan(identificador)
+    etapa = "preparación del índice"
+    try:
+        with st.spinner("Recuperando fuentes específicas para el plan..."):
+            indexador.asegurar_indice(api_key.strip())
+            etapa = "recuperación del corpus"
+            consulta = rag.construir_consulta_plan(
+                especificacion["documento"], st.session_state.documento_tecnico
+            )
+            documentos = rag.recuperar_documentos(consulta, api_key, k)
+            contexto = rag.formatear_contexto_recuperado(documentos)
+            fuentes = sorted({documento.metadata["source"] for documento in documentos})
+            fragmentos = [
+                {"source": d.metadata["source"], "chunk_index": d.metadata["chunk_index"],
+                 "contenido": d.page_content}
+                for d in documentos
+            ]
+            etapa = "generación del plan"
+            plan = cadenas.generar_plan(
+                st.session_state.prd_markdown, st.session_state.documento_tecnico_markdown,
+                especificacion["documento"], especificacion["markdown"],
+                convertir_historial(mensajes), contexto, fuentes, llm,
+                anterior=anterior["markdown"] if anterior else "",
+            )
+            validar_plan(plan, historia_activa, fuentes)
+            markdown = plan_a_markdown(plan)
+            archivo = exportar_plan(
+                plan, st.session_state.proyecto_id, st.session_state.prd,
+                st.session_state.documento_tecnico, especificacion["documento"],
+                mensajes, fragmentos,
+            )
+    except (
+        ChatGoogleGenerativeAIError, GoogleAPIError, GoogleContextOverflowError,
+        GoogleGenerativeAIError, chromadb.errors.ChromaError, OSError, RuntimeError,
+        OutputParserException, ValidationError, ValueError,
+    ) as error:
+        _registrar_error(etapa, error)
+        detalle = str(error) if isinstance(error, ErrorDocumento) else type(error).__name__
+        st.session_state.error = (
+            f"No se pudo completar la {etapa} ({detalle}). "
+            "Se conserva la última versión válida del plan, si existía."
+        )
+    else:
+        st.session_state.planes[identificador] = {
+            "documento": plan, "markdown": markdown, "archivo": archivo,
+            "prd_revision": huella_prd(st.session_state.prd),
+            "tecnico_revision": huella_tecnico(st.session_state.documento_tecnico),
+            "especificacion_revision": huella_especificacion(especificacion["documento"]),
+            "fuentes_recuperadas": fragmentos, "pendiente": False,
+        }
+        st.session_state.mensaje_exito = f"Plan de {identificador} generado y validado."
     st.rerun()

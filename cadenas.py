@@ -1,17 +1,19 @@
 from langchain_core.messages import BaseMessage
 from langchain_google_genai import ChatGoogleGenerativeAI
 
-from esquemas import BorradorEspecificacion, DocumentoTecnico, Especificacion, PRD, TurnoTecnico
+from esquemas import BorradorEspecificacion, BorradorPlan, DocumentoTecnico, Especificacion, Plan, PRD, TurnoTecnico
 from exportadores import prd_a_markdown
 from prompts import (
     CONVERSACION_PRODUCTO_PROMPT,
     CONVERSACION_ESPECIFICACION_PROMPT,
+    CONVERSACION_PLAN_PROMPT,
     CONVERSACION_TECNICA_PROMPT,
     DOCUMENTO_TECNICO_PROMPT,
     ESPECIFICACION_PROMPT,
+    PLAN_PROMPT,
     PRD_PROMPT,
 )
-from validacion import ids_prd, validar_especificacion, validar_prd, validar_tecnico
+from validacion import ids_prd, validar_especificacion, validar_plan, validar_prd, validar_tecnico
 
 
 def responder_conversacion(
@@ -25,6 +27,8 @@ def responder_conversacion(
     tecnico_markdown: str = "",
     historia: PRD.HistoriaUsuario | None = None,
     especificacion_anterior: str = "",
+    especificacion_markdown: str = "",
+    plan_anterior: str = "",
 ) -> str | TurnoTecnico:
     """Una llamada por turno, incluso al interpretar las decisiones técnicas."""
     datos = {"historial": historial, "mensaje": mensaje, "prd": prd_markdown}
@@ -41,6 +45,14 @@ def responder_conversacion(
             "tecnico": tecnico_markdown,
             "historia": historia.model_dump_json(indent=2),
             "anterior": especificacion_anterior or "No hay especificación anterior.",
+        }).text
+    if fase == "plan":
+        if historia is None or not especificacion_markdown:
+            raise ValueError("Se necesita una especificación para la entrevista del plan.")
+        cadena = CONVERSACION_PLAN_PROMPT | llm
+        return cadena.invoke({
+            **datos, "tecnico": tecnico_markdown, "especificacion": especificacion_markdown,
+            "anterior": plan_anterior or "No hay plan anterior.",
         }).text
     if fase != "tecnico":
         raise ValueError(f"Fase de conversación no compatible: {fase}")
@@ -112,3 +124,20 @@ def generar_especificacion(
     especificacion = Especificacion(historia=historia, **borrador.model_dump())
     validar_especificacion(especificacion, historia)
     return especificacion
+
+
+def generar_plan(
+    prd_markdown: str, tecnico_markdown: str, especificacion: Especificacion,
+    especificacion_markdown: str, historial: list[BaseMessage], contexto: str,
+    fuentes_disponibles: list[str], llm: ChatGoogleGenerativeAI, *, anterior: str = "",
+) -> Plan:
+    cadena = PLAN_PROMPT | llm.with_structured_output(BorradorPlan)
+    resultado = cadena.invoke({
+        "prd": prd_markdown, "tecnico": tecnico_markdown,
+        "especificacion": especificacion_markdown, "historial": historial,
+        "contexto": contexto, "anterior": anterior or "No hay plan anterior.",
+    })
+    borrador = BorradorPlan.model_validate(resultado)
+    plan = Plan(historia=especificacion.historia, **borrador.model_dump())
+    validar_plan(plan, especificacion.historia, fuentes_disponibles)
+    return plan

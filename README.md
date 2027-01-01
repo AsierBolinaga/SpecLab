@@ -1,6 +1,6 @@
 # SpecLab
 
-SpecLab es un asistente conversacional que transforma una idea de software en un PRD, una propuesta técnica apoyada por un corpus de fichas Markdown y especificaciones de historias de usuario. Permite revisar las fuentes utilizadas y descargar los resultados. Está pensado para ayudar a planificar un producto; no genera el código de ese producto ni se conecta a Jira.
+SpecLab es un asistente conversacional que transforma una idea de software en un PRD, una propuesta técnica, especificaciones y planes de implementación por historia, con apoyo de un corpus de fichas Markdown. Permite revisar las fuentes utilizadas y descargar los resultados. Está pensado para ayudar a planificar un producto; no genera el código de ese producto ni se conecta a Jira.
 
 ## Funcionalidad
 
@@ -10,7 +10,8 @@ SpecLab es un asistente conversacional que transforma una idea de software en un
 4. Recuperar fragmentos relevantes del corpus y generar una propuesta técnica con fuentes.
 5. Descargar el PRD y el documento técnico en Markdown, y las historias de usuario en CSV.
 6. Elegir una historia, concretar sus requisitos en una entrevista y generar su especificación.
-7. Retomar un proyecto en otra sesión cargando los Markdown descargados.
+7. Entrevistar y generar un plan de implementación para cada historia, con fuentes recuperadas.
+8. Retomar un proyecto en otra sesión cargando los Markdown descargados.
 
 ## Cómo usar SpecLab
 
@@ -25,31 +26,35 @@ La aplicación está disponible en [ab-speclab.streamlit.app](https://ab-speclab
 7. Para exportar las historias, pulsa **Generar CSV de historias** y después descarga el archivo desde el panel de resultados.
 8. Con el PRD y el documento técnico vigentes, elige una historia: se abrirá automáticamente su entrevista. Responde a las preguntas del chat, incluidos los casos límite, y pulsa **Generar especificación**. Si no se concretan casos límite, el documento los indica como pendientes y la aplicación muestra una advertencia.
 9. Para trabajar con otra historia, selecciónala. Cada historia conserva su propia entrevista y su última especificación válida durante la sesión. Para revisar el documento técnico, usa **Volver a definición técnica**; para regresar a la historia seleccionada, pulsa **Preparar especificación**.
+10. Con una especificación vigente, pulsa **Preparar plan**, aclara las decisiones de implementación y pulsa **Generar plan**. SpecLab recupera fragmentos del corpus específicos de esa historia; revisa el plan y sus fuentes antes de descargarlo. Para corregirlo, continúa su entrevista y vuelve a generarlo.
 
-Si falla una intervención en las entrevistas de producto, técnica o de una historia, debes **reintentar el mensaje** o **descartarlo** antes de generar el documento correspondiente. Un mensaje descartado no se incluye en el documento.
+Si falla una intervención en las entrevistas de producto, técnica, especificación o plan, debes **reintentar el mensaje** o **descartarlo** antes de generar el documento correspondiente. Un mensaje descartado no se incluye en el documento.
 
 Si el PRD cambia antes de reintentar un mensaje técnico, revisa la pregunta y la respuesta originales y confirma que siguen siendo aplicables. Si ya no lo son, descarta el mensaje y formula otro.
+Si cambian los documentos de partida de un mensaje fallido del plan, se solicita la misma confirmación antes de reintentarlo.
 
 Al regenerar una especificación, se rechazan intercambios detectables y la reutilización de identificadores retirados de requisitos funcionales. Si cambia la descripción de un requisito existente o se añade o elimina un requisito, revisa las diferencias y acepta o descarta la propuesta antes de publicarla. La comparación automática no puede determinar por sí sola el significado de todos los cambios.
 
-También puedes descargar toda la documentación generada en un ZIP: incluye el PRD, el documento técnico, las especificaciones de todas las historias y el CSV, cuando estén disponibles. Para un proyecto llamado «Mi contador», el ZIP se llama `mi_contador.zip`; dentro contiene nombres como `prd.md`, `documento técnico.md` y `001_visualizar_el_contador_spec.md`, iguales a los de las descargas individuales. Si algún archivo corresponde a una revisión incompatible, se bloquea el ZIP y se indica el motivo; las descargas individuales siguen disponibles.
+También puedes descargar toda la documentación generada en un ZIP: incluye el PRD, el documento técnico, las especificaciones y planes de todas las historias y el CSV, cuando estén disponibles. Para un proyecto llamado «Mi contador», el ZIP se llama `mi_contador.zip`; dentro contiene nombres como `prd.md`, `documento técnico.md`, `001_visualizar_el_contador_spec.md` y `001_visualizar_el_contador_plan.md`, iguales a los de las descargas individuales. Si algún archivo corresponde a una revisión incompatible, se bloquea el ZIP y se indica el motivo; las descargas individuales siguen disponibles.
 
 Si eliminas una historia al regenerar el PRD, su última especificación generada se muestra en **Especificaciones archivadas** y puede descargarse individualmente, pero no se incluye en el ZIP vigente. El archivo es temporal: se pierde al vaciar, sustituir o terminar la sesión y no incluye cambios posteriores a su última generación. Para volver a importarlo necesitarás también las versiones compatibles del PRD y del documento técnico. Las especificaciones de historias que siguen en el PRD no se archivan: si están desactualizadas, deben regenerarse para desbloquear el ZIP.
+Los planes de historias eliminadas se archivan de la misma forma; para importarlos se necesita además su especificación compatible.
 
 ### Retomar un proyecto en otra sesión
 
 No necesitas la API key para cargar los documentos ni para elegir una historia.
 
 1. Abre **Retomar proyecto desde Markdown o ZIP** en la barra lateral.
-2. Selecciona **ZIP** y carga el archivo descargado desde SpecLab; o selecciona **Markdown** y carga un único PRD y, opcionalmente, un único documento técnico y varias especificaciones, como máximo una por historia. Todas deben corresponder al mismo proyecto y a esas versiones del PRD y del documento técnico.
+2. Selecciona **ZIP** y carga el archivo descargado desde SpecLab; o selecciona **Markdown** y carga un único PRD y, opcionalmente, un único documento técnico, varias especificaciones y varios planes, como máximo uno de cada tipo por historia. Cada plan necesita su especificación; todos deben corresponder al mismo proyecto y a las versiones de los documentos de partida.
 3. Si la sesión ya tiene trabajo, marca **Sustituir el trabajo de esta sesión**. Después pulsa **Cargar proyecto**. La confirmación se desmarca tras una carga satisfactoria y al cambiar los archivos o el formato.
 4. Con solo el PRD, continúa la definición técnica en el chat. Con ambos documentos, elige una historia para iniciar su entrevista. Si cargas especificaciones, se abre inicialmente la entrevista de la primera; puedes seleccionar otra historia para continuar la suya.
 
-Solo se pueden cargar Markdown compatibles descargados de SpecLab y sin editar: cada archivo incluye, al final, un comentario con los datos necesarios para reconstruirlo. Si se rechaza una carga, se indica el motivo y la sesión actual no cambia. Se recuperan los documentos, las decisiones técnicas y las fuentes usadas. Una especificación incluye además los mensajes válidos de su entrevista hasta la generación: tenlo en cuenta antes de compartirla. No se recuperan las conversaciones de producto y técnica.
+Solo se pueden cargar Markdown compatibles descargados de SpecLab y sin editar: cada archivo incluye, al final, un comentario con los datos necesarios para reconstruirlo. Si se rechaza una carga, se indica el motivo y la sesión actual no cambia. Se recuperan los documentos, las decisiones técnicas y las fuentes usadas. Las especificaciones y los planes incluyen los mensajes válidos de sus entrevistas hasta la generación: tenlo en cuenta antes de compartirlos. No se recuperan las conversaciones de producto y técnica.
 
 El nombre se guarda en el PRD y se recupera al importar el proyecto. Los archivos y ZIP anteriores siguen siendo compatibles: si no contienen un nombre, asígnaselo en configuración antes de descargar. Puedes cambiarlo sin regenerar los documentos; el nombre del ZIP se actualizará.
 
 Si una entrevista continúa o cambian los documentos de partida, la aplicación avisa de que la especificación necesita revisión y conserva la última versión válida para descargar. La comprobación de estructura no sustituye la revisión de los requisitos y las cuestiones pendientes.
+El plan también necesita revisión cuando cambia su entrevista, la especificación, el PRD o el documento técnico; su última versión válida sigue disponible individualmente.
 
 El ZIP contiene esas mismas últimas versiones descargables, no los cambios pendientes ni las conversaciones posteriores. No incluye la API key. Al importarlo se comprueban todos sus documentos y, si alguno falla, no se sustituye la sesión. El límite es de 1.000 archivos y 50 MiB, tanto para el ZIP como para su contenido descomprimido.
 
@@ -72,7 +77,7 @@ Para ejecutar las pruebas locales, instala `requirements-dev.txt` en lugar de `r
 
 ## Propuesta técnica
 
-Al generar la propuesta técnica, SpecLab consulta las fichas de referencia y muestra las fuentes utilizadas. Si todavía no hay un índice preparado, la aplicación lo crea automáticamente; esta operación puede tardar y consumir cuota de Google. Si cambias las fichas y quieres reflejarlo en el índice existente, reconstrúyelo con `python indexador.py`.
+Al generar la propuesta técnica o el plan de una historia, SpecLab consulta las fichas de referencia y muestra las fuentes utilizadas. Si todavía no hay un índice preparado, la aplicación lo crea automáticamente; esta operación puede tardar y consumir cuota de Google. Si cambias las fichas y quieres reflejarlo en el índice existente, reconstrúyelo con `python indexador.py`.
 
 ## Importar historias en Jira
 

@@ -2,7 +2,7 @@
 
 import re
 
-from esquemas import DocumentoTecnico, Especificacion, PRD
+from esquemas import DocumentoTecnico, Especificacion, Plan, PRD
 
 
 class ErrorDocumento(ValueError):
@@ -198,6 +198,20 @@ def validar_especificacion(
                     f"El requisito {previo.identificador} cambió a "
                     f"{coincidencias[0].identificador}. Conserva el ID anterior."
                 )
+
+
+def validar_plan(plan: Plan, historia: PRD.HistoriaUsuario, fuentes: list[str]) -> None:
+    if plan.historia != historia:
+        raise ErrorDocumento("La historia del plan no coincide con la especificación.")
+    datos = plan.model_dump()
+    for campo in ("resumen", "contexto_tecnico", "componentes", "fases", "verificacion", "fuentes"):
+        _comprobar_campos(datos[campo], f"plan.{campo}")
+    for campo in ("dependencias", "supuestos_pendientes"):
+        for indice, valor in enumerate(datos[campo], start=1):
+            _comprobar_campos(valor, f"plan.{campo}[{indice}]")
+    for indice, cita in enumerate(plan.fuentes, start=1):
+        if cita.fuente not in fuentes:
+            raise ErrorDocumento(f"plan.fuentes[{indice}] cita una fuente no recuperada.")
 
 
 def cambios_ambiguos_requisitos(anterior: Especificacion, nuevo: Especificacion) -> list[tuple[str, str, str]]:
