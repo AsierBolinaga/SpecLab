@@ -2,7 +2,7 @@
 
 import re
 
-from esquemas import DocumentoTecnico, PRD
+from esquemas import DocumentoTecnico, Especificacion, PRD
 
 
 class ErrorDocumento(ValueError):
@@ -152,3 +152,26 @@ def validar_tecnico(documento: DocumentoTecnico, fuentes: list[str]) -> None:
             raise ErrorDocumento(
                 f"tecnico.fuentes[{indice}] contiene referencias que no se recuperaron."
             )
+
+
+def validar_especificacion(
+    especificacion: Especificacion, historia: PRD.HistoriaUsuario
+) -> None:
+    if especificacion.historia != historia:
+        raise ErrorDocumento("La historia de la especificación no coincide con el PRD.")
+    datos = especificacion.model_dump()
+    for campo in ("alcance", "escenarios_principales", "requisitos_funcionales",
+                  "criterios_aceptacion"):
+        _comprobar_campos(datos[campo], f"especificacion.{campo}")
+    for campo in ("fuera_de_alcance", "escenarios_alternativos", "casos_limite",
+                  "supuestos_pendientes"):
+        for indice, valor in enumerate(datos[campo], start=1):
+            _comprobar_campos(valor, f"especificacion.{campo}[{indice}]")
+    vistos = set()
+    for requisito in especificacion.requisitos_funcionales:
+        if not re.fullmatch(r"RF-(?:00[1-9]|0[1-9][0-9]|[1-9][0-9]{2,})",
+                            requisito.identificador):
+            raise ErrorDocumento("Los requisitos deben usar identificadores como RF-001.")
+        if requisito.identificador in vistos:
+            raise ErrorDocumento(f"El requisito {requisito.identificador} está duplicado.")
+        vistos.add(requisito.identificador)

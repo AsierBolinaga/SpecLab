@@ -14,16 +14,17 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from entrevista import normalizar_tema
-from esquemas import DocumentoTecnico, EstadoDecision, PRD
-from exportadores import documento_tecnico_a_markdown, prd_a_markdown
-from validacion import ErrorDocumento, ids_prd, validar_prd, validar_tecnico
+from esquemas import DocumentoTecnico, Especificacion, EstadoDecision, PRD
+from exportadores import documento_tecnico_a_markdown, especificacion_a_markdown, prd_a_markdown
+from validacion import ErrorDocumento, ids_prd, validar_especificacion, validar_prd, validar_tecnico
 
 FORMATO = "speclab"
 VERSION = 1
 _INICIO = "<!-- speclab:datos"
 _FIN = "-->"
 _PATRON_ID = re.compile(r"(?:CU|HU)-(?:0[1-9]|[1-9][0-9]+)")
-_NOMBRES = {"prd": "un PRD", "tecnico": "un documento técnico"}
+_NOMBRES = {"prd": "un PRD", "tecnico": "un documento técnico",
+            "especificacion": "una especificación"}
 
 
 class ErrorCarga(ValueError):
@@ -71,6 +72,21 @@ class _DatosTecnico(_Cabecera):
     fuentes_recuperadas: list[FuenteGuardada]
 
 
+class MensajeEspecificacion(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    rol: Literal["user", "assistant"]
+    contenido: str = Field(min_length=1)
+
+
+class _DatosEspecificacion(_Cabecera):
+    tipo: Literal["especificacion"] = "especificacion"
+    prd_revision: str = Field(min_length=1)
+    tecnico_revision: str = Field(min_length=1)
+    especificacion: Especificacion
+    mensajes: list[MensajeEspecificacion]
+
+
 @dataclass
 class TecnicoCargado:
     documento: DocumentoTecnico
@@ -80,22 +96,37 @@ class TecnicoCargado:
 
 
 @dataclass
+class EspecificacionCargada:
+    documento: Especificacion
+    mensajes: list[dict]
+
+
+@dataclass
 class ProyectoCargado:
     proyecto_id: str
     prd: PRD
     ids_reservados: set[str]
     tecnico: TecnicoCargado | None
+    especificacion: EspecificacionCargada | None = None
 
 
-def huella_prd(prd: PRD) -> str:
-    """Identifica el contenido exacto de una revisión del PRD."""
+def _huella_modelo(modelo: BaseModel) -> str:
     canonico = json.dumps(
-        prd.model_dump(mode="json"),
+        modelo.model_dump(mode="json"),
         ensure_ascii=False,
         sort_keys=True,
         separators=(",", ":"),
     )
     return "sha256:" + hashlib.sha256(canonico.encode("utf-8")).hexdigest()
+
+
+def huella_prd(prd: PRD) -> str:
+    """Identifica el contenido exacto de una revisión del PRD."""
+    return _huella_modelo(prd)
+
+
+def huella_tecnico(documento: DocumentoTecnico) -> str:
+    return _huella_modelo(documento)
 
 
 def _componer(markdown: str, datos: BaseModel) -> str:
@@ -136,6 +167,23 @@ def exportar_tecnico(
         fuentes_recuperadas=fuentes_recuperadas,
     )
     return _componer(documento_tecnico_a_markdown(documento), datos)
+
+
+def exportar_especificacion(
+    especificacion: Especificacion,
+    proyecto_id: str,
+    prd: PRD,
+    tecnico: DocumentoTecnico,
+    mensajes: list[dict],
+) -> str:
+    datos = _DatosEspecificacion(
+        proyecto=proyecto_id,
+        prd_revision=huella_prd(prd),
+        tecnico_revision=huella_tecnico(tecnico),
+        especificacion=especificacion,
+        mensajes=mensajes,
+    )
+    return _componer(especificacion_a_markdown(especificacion), datos)
 
 
 def _normalizar(texto: str) -> str:
@@ -226,6 +274,18 @@ def leer_tecnico(texto: str) -> _DatosTecnico:
     return datos
 
 
+def leer_especificacion(texto: str) -> _DatosEspecificacion:
+    visible, datos = _leer(texto, "especificacion", _DatosEspecificacion)
+    try:
+        validar_especificacion(datos.especificacion, datos.especificacion.historia)
+    except ErrorDocumento as error:
+        raise ErrorCarga(f"la especificación no es válida: {error}") from None
+    if any(not mensaje.contenido.strip() for mensaje in datos.mensajes):
+        raise ErrorCarga("la entrevista contiene un mensaje vacío.")
+    _comprobar_texto(visible, especificacion_a_markdown(datos.especificacion))
+    return datos
+
+
 def _con_nombre(nombre: str, lector, texto: str):
     try:
         return lector(texto)
@@ -233,7 +293,11 @@ def _con_nombre(nombre: str, lector, texto: str):
         raise ErrorCarga(f"{nombre}: {error}") from None
 
 
-def cargar_proyecto(texto_prd: str, texto_tecnico: str | None = None) -> ProyectoCargado:
+def cargar_proyecto(
+    texto_prd: str,
+    texto_tecnico: str | None = None,
+    texto_especificacion: str | None = None,
+) -> ProyectoCargado:
     """Valida todos los archivos antes de devolver nada; no modifica la sesión."""
     prd = _con_nombre("PRD", leer_prd, texto_prd)
     proyecto = ProyectoCargado(
@@ -243,6 +307,8 @@ def cargar_proyecto(texto_prd: str, texto_tecnico: str | None = None) -> Proyect
         tecnico=None,
     )
     if texto_tecnico is None:
+        if texto_especificacion is not None:
+            raise ErrorCarga("Para cargar una especificación también se necesita el documento técnico.")
         return proyecto
 
     tecnico = _con_nombre("Documento técnico", leer_tecnico, texto_tecnico)
@@ -262,4 +328,25 @@ def cargar_proyecto(texto_prd: str, texto_tecnico: str | None = None) -> Proyect
         aclaraciones=list(tecnico.aclaraciones),
         fuentes_recuperadas=[fuente.model_dump() for fuente in tecnico.fuentes_recuperadas],
     )
+    if texto_especificacion is not None:
+        especificacion = _con_nombre(
+            "Especificación", leer_especificacion, texto_especificacion
+        )
+        if especificacion.proyecto != prd.proyecto:
+            raise ErrorCarga("La especificación pertenece a otro proyecto.")
+        if especificacion.prd_revision != huella_prd(prd.prd):
+            raise ErrorCarga("La especificación se generó con otra revisión del PRD.")
+        if especificacion.tecnico_revision != huella_tecnico(tecnico.documento):
+            raise ErrorCarga("La especificación se generó con otra revisión del documento técnico.")
+        historia = next(
+            (h for h in prd.prd.historias_usuario
+             if h.identificador == especificacion.especificacion.historia.identificador),
+            None,
+        )
+        if historia is None or historia != especificacion.especificacion.historia:
+            raise ErrorCarga("La historia de la especificación no coincide con el PRD.")
+        proyecto.especificacion = EspecificacionCargada(
+            documento=especificacion.especificacion,
+            mensajes=[mensaje.model_dump() for mensaje in especificacion.mensajes],
+        )
     return proyecto

@@ -51,6 +51,42 @@ class DocumentoTecnico(BaseModel):
     decisiones_pendientes: list[str]
 
 
+class Especificacion(BaseModel):
+    """Comportamiento esperado de una historia concreta."""
+
+    class Requisito(BaseModel):
+        identificador: str
+        descripcion: str
+
+    class CriterioAceptacion(BaseModel):
+        dado: str
+        cuando: str
+        entonces: str
+
+    historia: PRD.HistoriaUsuario
+    alcance: str
+    fuera_de_alcance: list[str]
+    escenarios_principales: list[str]
+    escenarios_alternativos: list[str]
+    requisitos_funcionales: list[Requisito]
+    criterios_aceptacion: list[CriterioAceptacion]
+    casos_limite: list[str]
+    supuestos_pendientes: list[str]
+
+
+class BorradorEspecificacion(BaseModel):
+    """Salida del modelo; la historia original la aporta la aplicación."""
+
+    alcance: str
+    fuera_de_alcance: list[str]
+    escenarios_principales: list[str]
+    escenarios_alternativos: list[str]
+    requisitos_funcionales: list[Especificacion.Requisito]
+    criterios_aceptacion: list[Especificacion.CriterioAceptacion]
+    casos_limite: list[str]
+    supuestos_pendientes: list[str]
+
+
 EstadoDecision = Literal["confirmada", "por evaluar", "pendiente", "descartada"]
 
 

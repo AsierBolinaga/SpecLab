@@ -18,6 +18,7 @@ from pydantic import ValidationError
 
 from cadenas import (
     generar_documento_tecnico,
+    generar_especificacion,
     generar_prd,
     responder_conversacion,
 )
@@ -27,7 +28,9 @@ from esquemas import TurnoTecnico
 from validacion import ErrorDocumento, ids_prd, resumir_cambios_prd
 from exportadores import (
     documento_tecnico_a_markdown,
+    especificacion_a_markdown,
     historias_a_csv,
+    nombre_archivo_especificacion,
     prd_a_markdown,
 )
 from indexador import asegurar_indice
@@ -35,8 +38,11 @@ from persistencia import (
     ErrorCarga,
     ProyectoCargado,
     cargar_proyecto,
+    exportar_especificacion,
     exportar_prd,
     exportar_tecnico,
+    huella_prd,
+    huella_tecnico,
 )
 from rag import (
     construir_consulta_tecnica,
@@ -89,6 +95,9 @@ def _valores_iniciales() -> dict:
         "documento_tecnico_markdown": None,
         "documento_tecnico_archivo": None,
         "historias_csv": None,
+        "historia_activa": None,
+        "historia_consultada": None,
+        "especificaciones": {},
         "fuentes_recuperadas": [],
         "documento_tecnico_pendiente": False,
         "prd_pendiente": False,
@@ -120,6 +129,8 @@ def _texto_subido(archivo) -> str:
 
 def aplicar_proyecto(proyecto: ProyectoCargado) -> None:
     """Sustituye la sesión por un proyecto ya validado por completo."""
+    if proyecto.especificacion is not None and proyecto.tecnico is None:
+        raise ValueError("Una especificación cargada necesita un documento técnico.")
     reiniciar_estado()
     estado = st.session_state
     estado.proyecto_id = proyecto.proyecto_id
@@ -155,7 +166,58 @@ def aplicar_proyecto(proyecto: ProyectoCargado) -> None:
             "en el panel de resultados o continúa aquí si quieres revisar la propuesta técnica."
         )
     estado.mensajes = [{"rol": "assistant", "contenido": aviso, "fase": "tecnico"}]
+    if proyecto.especificacion is not None and tecnico is not None:
+        cargada = proyecto.especificacion
+        historia_id = cargada.documento.historia.identificador
+        estado.historia_seleccionada = historia_id
+        estado.historia_consultada = historia_id
+        estado.mensajes.extend(
+            {**mensaje, "fase": "especificacion", "historia": historia_id}
+            for mensaje in cargada.mensajes
+        )
+        estado.especificaciones[historia_id] = {
+            "documento": cargada.documento,
+            "markdown": especificacion_a_markdown(cargada.documento),
+            "archivo": exportar_especificacion(
+                cargada.documento, proyecto.proyecto_id, proyecto.prd,
+                tecnico.documento, cargada.mensajes,
+            ),
+            "prd_revision": huella_prd(proyecto.prd),
+            "tecnico_revision": huella_tecnico(tecnico.documento),
+            "pendiente": False,
+        }
+        estado.mensajes[0]["contenido"] = (
+            f"He cargado el PRD, el documento técnico y la especificación de {historia_id}. "
+            "Puedes preparar su especificación para continuar la entrevista."
+        )
     estado.mensaje_exito = "Proyecto cargado y validado desde Markdown."
+
+
+def cambiar_historia() -> None:
+    st.session_state.historia_consultada = st.session_state.historia_seleccionada
+    if (
+        st.session_state.fase == "especificacion"
+        and st.session_state.historia_activa != st.session_state.historia_seleccionada
+    ):
+        st.session_state.fase = "tecnico"
+        st.session_state.historia_activa = None
+
+
+def documentos_base_vigentes() -> bool:
+    return bool(
+        st.session_state.prd is not None
+        and st.session_state.documento_tecnico is not None
+        and not st.session_state.prd_pendiente
+        and not st.session_state.documento_tecnico_pendiente
+        and st.session_state.inicio_edicion is None
+    )
+
+
+def buscar_historia(identificador: str | None):
+    prd = st.session_state.prd
+    if prd is None or identificador is None:
+        return None
+    return next((h for h in prd.historias_usuario if h.identificador == identificador), None)
 
 
 def _registrar_error(etapa: str, error: Exception) -> None:
@@ -286,6 +348,31 @@ generar_documento_tecnico_pulsado = st.sidebar.button(
     help="Disponible tras generar el PRD y responder en la fase técnica.",
     use_container_width=True,
 )
+historia_activa = buscar_historia(st.session_state.historia_activa)
+hay_respuestas_especificacion = any(
+    mensaje["rol"] == "user"
+    and mensaje["fase"] == "especificacion"
+    and mensaje.get("historia") == st.session_state.historia_activa
+    and not mensaje.get("fallido")
+    for mensaje in st.session_state.mensajes
+)
+generar_especificacion_pulsado = st.sidebar.button(
+    "Generar especificación",
+    disabled=not (
+        llm is not None
+        and st.session_state.fase == "especificacion"
+        and documentos_base_vigentes()
+        and historia_activa is not None
+        and hay_respuestas_especificacion
+    ),
+    help="Selecciona una historia, prepara su especificación y responde en la entrevista.",
+    use_container_width=True,
+)
+if st.session_state.fase == "especificacion":
+    if st.sidebar.button("Volver a definición técnica", use_container_width=True):
+        st.session_state.fase = "tecnico"
+        st.session_state.historia_activa = None
+        st.rerun()
 generar_csv_pulsado = st.sidebar.button(
     "Generar CSV de historias",
     disabled=(
@@ -476,6 +563,70 @@ if generar_documento_tecnico_pulsado and llm is not None:
         )
     st.rerun()
 
+if (
+    generar_especificacion_pulsado
+    and llm is not None
+    and historia_activa is not None
+    and st.session_state.prd is not None
+    and st.session_state.documento_tecnico is not None
+    and documentos_base_vigentes()
+):
+    st.session_state.error = None
+    st.session_state.mensaje_exito = None
+    mensajes_historia = [
+        {"rol": mensaje["rol"], "contenido": mensaje["contenido"]}
+        for mensaje in st.session_state.mensajes
+        if mensaje["fase"] == "especificacion"
+        and mensaje.get("historia") == historia_activa.identificador
+        and not mensaje.get("fallido")
+    ]
+    version_anterior = st.session_state.especificaciones.get(historia_activa.identificador)
+    try:
+        with st.spinner("Generando y validando la especificación..."):
+            especificacion = generar_especificacion(
+                st.session_state.prd_markdown,
+                st.session_state.documento_tecnico_markdown,
+                historia_activa,
+                convertir_historial(mensajes_historia),
+                llm,
+                anterior=version_anterior["markdown"] if version_anterior else "",
+            )
+            markdown = especificacion_a_markdown(especificacion)
+            archivo = exportar_especificacion(
+                especificacion, st.session_state.proyecto_id, st.session_state.prd,
+                st.session_state.documento_tecnico, mensajes_historia,
+            )
+    except (
+        ChatGoogleGenerativeAIError,
+        GoogleAPIError,
+        GoogleContextOverflowError,
+        GoogleGenerativeAIError,
+        OutputParserException,
+        ValidationError,
+        ValueError,
+        RuntimeError,
+        OSError,
+    ) as error:
+        _registrar_error("generación de la especificación", error)
+        detalle = str(error) if isinstance(error, ErrorDocumento) else type(error).__name__
+        st.session_state.error = (
+            f"No se pudo generar y validar la especificación ({detalle}). "
+            "Se conserva la versión válida anterior, si existía."
+        )
+    else:
+        st.session_state.especificaciones[historia_activa.identificador] = {
+            "documento": especificacion,
+            "markdown": markdown,
+            "archivo": archivo,
+            "prd_revision": huella_prd(st.session_state.prd),
+            "tecnico_revision": huella_tecnico(st.session_state.documento_tecnico),
+            "pendiente": False,
+        }
+        st.session_state.mensaje_exito = (
+            f"Especificación de {historia_activa.identificador} generada y validada."
+        )
+    st.rerun()
+
 if st.sidebar.button("Vaciar sesión", use_container_width=True):
     reiniciar_estado()
 st.sidebar.caption("Descarga los documentos desde el panel de resultados.")
@@ -486,7 +637,7 @@ hay_trabajo = st.session_state.prd is not None or any(
 with st.sidebar.expander("Retomar proyecto desde Markdown", expanded=not hay_trabajo):
     st.caption(
         "Carga un PRD para continuar con la definición técnica y, opcionalmente, "
-        "un documento técnico asociado para elegir una historia. "
+        "un documento técnico y una especificación asociados para retomar una historia. "
         "Solo se admite un archivo en cada campo. No se necesita la API key."
     )
     archivo_prd = st.file_uploader(
@@ -495,6 +646,10 @@ with st.sidebar.expander("Retomar proyecto desde Markdown", expanded=not hay_tra
     archivo_tecnico = st.file_uploader(
         "Documento técnico (.md, opcional)", type=["md"], accept_multiple_files=False,
         key="subida_tecnico",
+    )
+    archivo_especificacion = st.file_uploader(
+        "Especificación (.md, opcional)", type=["md"], accept_multiple_files=False,
+        key="subida_especificacion",
     )
     reemplazar = True
     if hay_trabajo:
@@ -513,6 +668,8 @@ if cargar_pulsado:
         proyecto_cargado = cargar_proyecto(
             _texto_subido(archivo_prd),
             _texto_subido(archivo_tecnico) if archivo_tecnico is not None else None,
+            _texto_subido(archivo_especificacion)
+            if archivo_especificacion is not None else None,
         )
     except ErrorCarga as error:
         st.session_state.error = (
@@ -526,11 +683,11 @@ col_conversacion, col_documentos = st.columns([1.7, 1])
 
 with col_conversacion:
     st.subheader("Conversación")
-    nombre_fase = (
-        "Definición del producto"
-        if st.session_state.fase == "producto"
-        else "Definición técnica"
-    )
+    nombre_fase = {
+        "producto": "Definición del producto",
+        "tecnico": "Definición técnica",
+        "especificacion": f"Especificación de {st.session_state.historia_activa}",
+    }[st.session_state.fase]
     st.caption(f"Etapa actual: {nombre_fase}")
 
     if st.session_state.error:
@@ -545,16 +702,27 @@ with col_conversacion:
             st.caption("Si una interpretación es incorrecta, corrígela en el chat.")
 
     for mensaje in st.session_state.mensajes:
+        if mensaje["fase"] == "especificacion" and (
+            st.session_state.fase != "especificacion"
+            or mensaje.get("historia") != st.session_state.historia_activa
+        ):
+            continue
         with st.chat_message(mensaje["rol"]):
             st.markdown(mensaje["contenido"])
 
     zona_mensaje_actual = st.container()
-    placeholder_chat = (
-        "Describe el producto que quieres crear o responde a la pregunta..."
-        if st.session_state.fase == "producto"
-        else "Indica tus preferencias o restricciones técnicas..."
+    placeholder_chat = {
+        "producto": "Describe el producto que quieres crear o responde a la pregunta...",
+        "tecnico": "Indica tus preferencias o restricciones técnicas...",
+        "especificacion": "Aclara los requisitos de la historia seleccionada...",
+    }[st.session_state.fase]
+    entrevista_disponible = (
+        st.session_state.fase != "especificacion"
+        or (documentos_base_vigentes() and historia_activa is not None)
     )
-    mensaje_nuevo = st.chat_input(placeholder_chat, disabled=llm is None)
+    mensaje_nuevo = st.chat_input(
+        placeholder_chat, disabled=llm is None or not entrevista_disponible
+    )
     if mensaje_nuevo is not None:
         mensaje = mensaje_nuevo.strip()
         if not mensaje:
@@ -567,10 +735,16 @@ with col_conversacion:
                 st.session_state.prd_pendiente = True
                 if st.session_state.documento_tecnico is not None:
                     st.session_state.documento_tecnico_pendiente = True
+            if fase == "especificacion":
+                anterior = st.session_state.especificaciones.get(st.session_state.historia_activa)
+                if anterior is not None:
+                    anterior["pendiente"] = True
 
             hilo = [
                 m for m in st.session_state.mensajes
                 if m["fase"] == fase and not m.get("fallido")
+                and (fase != "especificacion"
+                     or m.get("historia") == st.session_state.historia_activa)
             ]
             historial = convertir_historial(hilo)
             pregunta = next(
@@ -578,22 +752,33 @@ with col_conversacion:
                 "",
             )
             entrada = {"rol": "user", "contenido": mensaje, "fase": fase}
+            if fase == "especificacion":
+                entrada["historia"] = st.session_state.historia_activa
             st.session_state.mensajes.append(entrada)
             with zona_mensaje_actual:
                 with st.chat_message("user"):
                     st.markdown(mensaje)
             try:
                 with zona_mensaje_actual, st.spinner("SpecLab está preparando una respuesta..."):
-                    turno = responder_conversacion(
-                        mensaje,
-                        historial,
-                        fase,
-                        llm,
-                        prd_markdown=st.session_state.prd_markdown or "",
-                        decisiones="\n".join(
+                    contexto = {
+                        "prd_markdown": st.session_state.prd_markdown or "",
+                        "decisiones": "\n".join(
                             resumir_decisiones(st.session_state.decisiones_tecnicas)
                         ),
-                    )
+                    }
+                    if fase == "especificacion":
+                        turno = responder_conversacion(
+                            mensaje, historial, fase, llm, **contexto,
+                            tecnico_markdown=st.session_state.documento_tecnico_markdown or "",
+                            historia=historia_activa,
+                            especificacion_anterior=(
+                                anterior["markdown"] if anterior is not None else ""
+                            ),
+                        )
+                    else:
+                        turno = responder_conversacion(
+                            mensaje, historial, fase, llm, **contexto
+                        )
             except (
                 ChatGoogleGenerativeAIError,
                 GoogleAPIError,
@@ -624,13 +809,10 @@ with col_conversacion:
                             st.session_state.preferencias_tecnicas.append(mensaje)
                         if st.session_state.documento_tecnico is not None:
                             st.session_state.documento_tecnico_pendiente = True
-                    st.session_state.mensajes.append(
-                        {
-                            "rol": "assistant",
-                            "contenido": respuesta,
-                            "fase": st.session_state.fase,
-                        }
-                    )
+                    salida = {"rol": "assistant", "contenido": respuesta, "fase": fase}
+                    if fase == "especificacion":
+                        salida["historia"] = st.session_state.historia_activa
+                    st.session_state.mensajes.append(salida)
                 else:
                     entrada["fallido"] = True
                     _registrar_error(
@@ -647,13 +829,8 @@ with col_conversacion:
 
 with col_documentos:
     st.subheader("Historia de usuario")
-    documentos_vigentes = (
-        st.session_state.prd is not None
-        and st.session_state.documento_tecnico is not None
-        and not st.session_state.prd_pendiente
-        and not st.session_state.documento_tecnico_pendiente
-        and st.session_state.inicio_edicion is None
-    )
+    documentos_vigentes = documentos_base_vigentes()
+    elegida = st.session_state.historia_consultada
     if documentos_vigentes:
         historias = {
             historia.identificador: historia
@@ -671,7 +848,9 @@ with col_documentos:
             ),
             placeholder="Elige una historia",
             key="historia_seleccionada",
+            on_change=cambiar_historia,
         )
+        st.session_state.historia_consultada = elegida
         if elegida is not None:
             historia = historias[elegida]
             st.markdown(
@@ -681,6 +860,25 @@ with col_documentos:
                 "**Criterios de aceptación:**\n\n"
                 + "\n".join(f"- {criterio}" for criterio in historia.criterios_aceptacion)
             )
+            if st.button("Preparar especificación", use_container_width=True):
+                st.session_state.fase = "especificacion"
+                st.session_state.historia_activa = elegida
+                st.session_state.error = None
+                if not any(
+                    mensaje["fase"] == "especificacion"
+                    and mensaje.get("historia") == elegida
+                    for mensaje in st.session_state.mensajes
+                ):
+                    st.session_state.mensajes.append({
+                        "rol": "assistant",
+                        "contenido": (
+                            f"Vamos a concretar la historia {elegida}. "
+                            "¿Qué debe incluir y qué debería quedar fuera de su alcance?"
+                        ),
+                        "fase": "especificacion",
+                        "historia": elegida,
+                    })
+                st.rerun()
     else:
         st.caption(
             "Disponible cuando haya un PRD y un documento técnico vigentes, "
@@ -689,6 +887,7 @@ with col_documentos:
 
     st.divider()
     st.subheader("Archivos generados")
+    especificacion_actual = st.session_state.especificaciones.get(elegida)
     if st.session_state.prd_markdown and st.session_state.prd_archivo:
         st.download_button(
             "Descargar PRD (.md)",
@@ -704,6 +903,14 @@ with col_documentos:
             file_name="documento-tecnico.md",
             mime="text/markdown; charset=utf-8",
             key="descargar_documento_tecnico",
+        )
+    if especificacion_actual is not None:
+        st.download_button(
+            "Descargar especificación (.md)",
+            data=especificacion_actual["archivo"],
+            file_name=nombre_archivo_especificacion(especificacion_actual["documento"].historia),
+            mime="text/markdown; charset=utf-8",
+            key="descargar_especificacion",
         )
     if (
         st.session_state.prd_markdown
@@ -739,6 +946,22 @@ with col_documentos:
         st.markdown(st.session_state.documento_tecnico_markdown)
     else:
         st.info("El documento técnico aparecerá aquí cuando lo generes.")
+
+    if especificacion_actual is not None:
+        st.divider()
+        st.subheader(f"Especificación de {elegida}")
+        if (
+            especificacion_actual["pendiente"]
+            or not documentos_vigentes
+            or especificacion_actual["prd_revision"] != huella_prd(st.session_state.prd)
+            or especificacion_actual["tecnico_revision"]
+            != huella_tecnico(st.session_state.documento_tecnico)
+        ):
+            st.warning(
+                "Hay cambios pendientes o han cambiado los documentos de partida. "
+                "Se muestra y descarga la última especificación válida; vuelve a generarla."
+            )
+        st.markdown(especificacion_actual["markdown"])
 
     st.subheader("Fuentes recuperadas")
     if st.session_state.fuentes_recuperadas:

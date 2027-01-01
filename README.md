@@ -1,6 +1,6 @@
 # SpecLab
 
-SpecLab es un asistente conversacional que transforma una idea de software en un PRD y una propuesta técnica apoyada por un corpus de fichas Markdown. Permite revisar las fuentes utilizadas y descargar los resultados. Está pensado para ayudar a planificar un producto; no genera el código de ese producto ni se conecta a Jira.
+SpecLab es un asistente conversacional que transforma una idea de software en un PRD, una propuesta técnica apoyada por un corpus de fichas Markdown y especificaciones de historias de usuario. Permite revisar las fuentes utilizadas y descargar los resultados. Está pensado para ayudar a planificar un producto; no genera el código de ese producto ni se conecta a Jira.
 
 ## Funcionalidad
 
@@ -9,7 +9,8 @@ SpecLab es un asistente conversacional que transforma una idea de software en un
 3. Definir preferencias y restricciones técnicas para la propuesta.
 4. Recuperar fragmentos relevantes del corpus y generar una propuesta técnica con fuentes.
 5. Descargar el PRD y el documento técnico en Markdown, y las historias de usuario en CSV.
-6. Retomar un proyecto en otra sesión cargando esos Markdown y consultar una historia de usuario.
+6. Elegir una historia, concretar sus requisitos en una entrevista y generar su especificación.
+7. Retomar un proyecto en otra sesión cargando los Markdown descargados.
 
 ## Cómo usar SpecLab
 
@@ -22,17 +23,21 @@ La aplicación está disponible en [ab-speclab.streamlit.app](https://ab-speclab
 5. Añade las preferencias técnicas en la conversación. Revisa **Decisiones técnicas vigentes** y corrige en el chat las interpretaciones que lo necesiten.
 6. Pulsa **Generar documento técnico**. Si falta el índice, se preparará automáticamente: la creación de embeddings puede tardar y consumir cuota de Google. Revisa las fuentes y descarga los documentos con los botones situados antes de las previsualizaciones.
 7. Para exportar las historias, pulsa **Generar CSV de historias** y después descarga el archivo desde el panel de resultados.
+8. Con el PRD y el documento técnico vigentes, elige una historia y pulsa **Preparar especificación**. Responde a las preguntas del chat y pulsa **Generar especificación**. Revisa las secciones y las cuestiones pendientes antes de descargar el Markdown.
+9. Para trabajar con otra historia, selecciónala y pulsa **Preparar especificación**. Cada historia conserva su propia entrevista y su última especificación válida durante la sesión. Para revisar el documento técnico, usa **Volver a definición técnica**.
 
 ### Retomar un proyecto en otra sesión
 
 No necesitas la API key para cargar los documentos ni para elegir una historia.
 
 1. Abre **Retomar proyecto desde Markdown** en la barra lateral.
-2. Carga un único `prd.md` descargado. Opcionalmente, carga un único `documento-tecnico.md` asociado: la aplicación comprueba que ambos pertenecen al mismo proyecto y que el documento técnico se generó con esa versión del PRD.
+2. Carga un único `prd.md` descargado. Opcionalmente, carga un único `documento-tecnico.md` asociado. También puedes cargar una especificación de ese proyecto y de esas versiones del PRD y del documento técnico.
 3. Si la sesión ya tiene trabajo, marca **Sustituir el trabajo de esta sesión**. Después pulsa **Cargar proyecto**.
-4. Con solo el PRD, continúa la definición técnica en el chat. Con ambos documentos, elige una historia en **Historia de usuario** para consultar sus detalles; puedes cambiar de historia sin volver a generar los documentos. Las acciones posteriores sobre la historia todavía no están implementadas.
+4. Con solo el PRD, continúa la definición técnica en el chat. Con ambos documentos, elige una historia y prepara su especificación. Si cargas también una especificación, se selecciona su historia y puedes continuar su entrevista con **Preparar especificación**.
 
-Solo se pueden cargar los Markdown descargados con esta versión de SpecLab y sin editar: cada archivo incluye, al final, un comentario con los datos que la aplicación necesita para reconstruirlo. Si se rechaza una carga, se indica el motivo y la sesión actual no cambia. Se recuperan los documentos, las decisiones técnicas y las fuentes usadas, pero no la conversación anterior.
+Solo se pueden cargar Markdown compatibles descargados de SpecLab y sin editar: cada archivo incluye, al final, un comentario con los datos necesarios para reconstruirlo. Si se rechaza una carga, se indica el motivo y la sesión actual no cambia. Se recuperan los documentos, las decisiones técnicas y las fuentes usadas. Una especificación incluye además los mensajes válidos de su entrevista hasta la generación: tenlo en cuenta antes de compartirla. No se recuperan las conversaciones de producto y técnica.
+
+Si una entrevista continúa o cambian los documentos de partida, la aplicación avisa de que la especificación necesita revisión y conserva la última versión válida para descargar. La comprobación de estructura no sustituye la revisión de los requisitos y las cuestiones pendientes.
 
 La API key se usa para las llamadas a Gemini y a su modelo de embeddings. No la incluyas en el código, en la documentación ni en Git.
 

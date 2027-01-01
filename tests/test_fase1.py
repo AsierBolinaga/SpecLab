@@ -124,11 +124,12 @@ class ArchivoSubido:
         return self._datos
 
 
-def subidas(prd, tecnico=None):
+def subidas(prd, tecnico=None, especificacion=None):
     """AppTest no admite file_uploader: se sustituye por archivos ya elegidos."""
     archivos_por_clave = {
         "subida_prd": ArchivoSubido(prd, "prd.md") if prd else None,
         "subida_tecnico": ArchivoSubido(tecnico, "documento-tecnico.md") if tecnico else None,
+        "subida_especificacion": ArchivoSubido(especificacion, "spec.md") if especificacion else None,
     }
     return patch("streamlit.file_uploader",
                  side_effect=lambda *args, key, **kwargs: archivos_por_clave[key])
@@ -139,10 +140,10 @@ class SesionTests(unittest.TestCase):
         with patch("streamlit.file_uploader", return_value=None) as selector:
             app = AppTest.from_file(str(RUTA_APP), default_timeout=90).run()
         self.assertFalse(app.exception, app.exception)
-        self.assertEqual(len(selector.call_args_list), 2)
+        self.assertEqual(len(selector.call_args_list), 3)
         self.assertEqual(
             {llamada.kwargs["key"] for llamada in selector.call_args_list},
-            {"subida_prd", "subida_tecnico"},
+            {"subida_prd", "subida_tecnico", "subida_especificacion"},
         )
         self.assertTrue(
             all(llamada.kwargs["accept_multiple_files"] is False

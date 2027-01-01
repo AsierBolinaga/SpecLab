@@ -2,8 +2,10 @@
 
 import csv
 from io import StringIO
+import re
+import unicodedata
 
-from esquemas import DocumentoTecnico, PRD
+from esquemas import DocumentoTecnico, Especificacion, PRD
 
 
 def _celda_tabla(valor: str) -> str:
@@ -112,6 +114,64 @@ def documento_tecnico_a_markdown(documento: DocumentoTecnico) -> str:
     lineas.extend(["", "## Decisiones pendientes", ""])
     lineas.extend(f"- {decision}" for decision in documento.decisiones_pendientes)
     return "\n".join(lineas).rstrip() + "\n"
+
+
+def especificacion_a_markdown(especificacion: Especificacion) -> str:
+    historia = especificacion.historia
+    lineas = [
+        f"# Especificación · {historia.identificador} · {historia.titulo}",
+        "",
+        "## Historia de usuario y alcance",
+        "",
+        historia.enunciado,
+        "",
+        f"**Caso de uso asociado:** {historia.caso_uso_asociado}",
+        "",
+        "**Criterios originales del PRD:**",
+        "",
+        *(f"- {criterio}" for criterio in historia.criterios_aceptacion),
+        "",
+        "**Alcance:**",
+        "",
+        especificacion.alcance,
+        "",
+        "**Fuera de alcance:**",
+        "",
+        *(f"- {item}" for item in especificacion.fuera_de_alcance or ["No indicado."]),
+        "",
+        "## Escenarios de uso",
+        "",
+        *(f"- **Principal:** {item}" for item in especificacion.escenarios_principales),
+        *(f"- **Alternativo:** {item}" for item in especificacion.escenarios_alternativos),
+        "",
+        "## Requisitos funcionales",
+        "",
+        *(f"- **{item.identificador}:** {item.descripcion}"
+          for item in especificacion.requisitos_funcionales),
+        "",
+        "## Criterios de aceptación",
+        "",
+        *(f"{indice}. **Given** {item.dado}, **When** {item.cuando}, "
+          f"**Then** {item.entonces}"
+          for indice, item in enumerate(especificacion.criterios_aceptacion, start=1)),
+        "",
+        "## Casos límite",
+        "",
+        *(f"- {item}" for item in especificacion.casos_limite or ["Ninguno identificado."]),
+        "",
+        "## Supuestos y cuestiones pendientes",
+        "",
+        *(f"- {item}" for item in especificacion.supuestos_pendientes or ["Ninguno indicado."]),
+    ]
+    return "\n".join(lineas).rstrip() + "\n"
+
+
+def nombre_archivo_especificacion(historia: PRD.HistoriaUsuario) -> str:
+    titulo = unicodedata.normalize("NFKD", historia.titulo.casefold())
+    titulo = "".join(caracter for caracter in titulo if not unicodedata.combining(caracter))
+    titulo = re.sub(r"[^a-z0-9]+", "_", titulo).strip("_")[:100].rstrip("_") or "historia"
+    numero = int(historia.identificador.removeprefix("HU-"))
+    return f"{numero:03d}_{titulo}_spec.md"
 
 
 def historias_a_csv(prd: PRD) -> str:
