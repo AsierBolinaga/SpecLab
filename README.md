@@ -26,9 +26,9 @@ La aplicación está disponible en [ab-speclab.streamlit.app](https://ab-speclab
 8. Con el PRD y el documento técnico vigentes, elige una historia: se abrirá automáticamente su entrevista. Responde a las preguntas del chat, incluidos los casos límite, y pulsa **Generar especificación**. Si no se concretan casos límite, el documento los indica como pendientes y la aplicación muestra una advertencia.
 9. Para trabajar con otra historia, selecciónala. Cada historia conserva su propia entrevista y su última especificación válida durante la sesión. Para revisar el documento técnico, usa **Volver a definición técnica**; para regresar a la historia seleccionada, pulsa **Preparar especificación**.
 
-Si falla una intervención de la entrevista de una historia, debes **reintentar el mensaje** o **descartarlo** antes de generar su especificación. Un mensaje descartado no se incluye en el documento.
+Si falla una intervención en las entrevistas de producto, técnica o de una historia, debes **reintentar el mensaje** o **descartarlo** antes de generar el documento correspondiente. Un mensaje descartado no se incluye en el documento.
 
-Al regenerar una especificación, se rechazan intercambios detectables y la reutilización de identificadores retirados de requisitos funcionales. Si cambia la descripción de un requisito existente o hay bajas y altas simultáneas, revisa las diferencias y acepta o descarta la propuesta antes de publicarla. La comparación automática no puede determinar por sí sola el significado de todos los cambios.
+Al regenerar una especificación, se rechazan intercambios detectables y la reutilización de identificadores retirados de requisitos funcionales. Si cambia la descripción de un requisito existente o se añade o elimina un requisito, revisa las diferencias y acepta o descarta la propuesta antes de publicarla. La comparación automática no puede determinar por sí sola el significado de todos los cambios.
 
 También puedes descargar toda la documentación generada en un ZIP: incluye el PRD, el documento técnico, las especificaciones de todas las historias y el CSV, cuando estén disponibles. Para un proyecto llamado «Mi contador», el ZIP se llama `mi_contador.zip`; dentro contiene nombres como `prd.md`, `documento técnico.md` y `001_visualizar_el_contador_spec.md`, iguales a los de las descargas individuales. Si algún archivo corresponde a una revisión incompatible, se bloquea el ZIP y se indica el motivo; las descargas individuales siguen disponibles.
 
@@ -65,6 +65,8 @@ python -m streamlit run app.py
 ```
 
 Streamlit indicará la dirección local de la aplicación (normalmente `http://localhost:8501`). El índice se prepara automáticamente cuando se necesita; también puedes reconstruirlo ejecutando `python indexador.py` desde la carpeta del proyecto. El script solicita la clave de forma oculta si no está definida en `GOOGLE_API_KEY`.
+
+Para ejecutar las pruebas locales, instala `requirements-dev.txt` en lugar de `requirements.txt` y ejecuta `python -m unittest discover -s tests`. Las pruebas simulan las llamadas externas.
 
 ## Propuesta técnica
 

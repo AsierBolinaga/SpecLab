@@ -20,7 +20,7 @@ from persistencia import (
 from test_fase1 import (
     PROYECTO, RUTA_APP, archivos, boton, prd_ejemplo, subidas, tecnico_ejemplo,
 )
-from validacion import ErrorDocumento, validar_especificacion, validar_prd
+from validacion import ErrorDocumento, cambios_ambiguos_requisitos, validar_especificacion, validar_prd
 
 logging.getLogger("streamlit.runtime.scriptrunner_utils.script_run_context").addFilter(
     lambda registro: "missing ScriptRunContext" not in registro.getMessage()
@@ -61,6 +61,29 @@ def cargar_app():
 
 
 class EspecificacionTests(unittest.TestCase):
+    def test_revision_incluye_altas_y_bajas_separadas_y_con_modificaciones(self):
+        anterior = especificacion().model_copy(deep=True)
+        anterior.requisitos_funcionales.append(
+            Especificacion.Requisito(identificador="RF-002", descripcion="Avisar desconexión.")
+        )
+        for modificar in (False, True):
+            for operacion in ("alta", "baja"):
+                with self.subTest(modificar=modificar, operacion=operacion):
+                    nuevo = anterior.model_copy(deep=True)
+                    if modificar:
+                        nuevo.requisitos_funcionales[0].descripcion = "Mostrar cada cinco segundos."
+                    if operacion == "baja":
+                        nuevo.requisitos_funcionales.pop()
+                        esperado = ("RF-002", "Avisar desconexión.", "(eliminado)")
+                    else:
+                        nuevo.requisitos_funcionales.append(Especificacion.Requisito(
+                            identificador="RF-003", descripcion="Guardar datos.",
+                        ))
+                        esperado = ("RF-003", "(nuevo)", "Guardar datos.")
+                    cambios = cambios_ambiguos_requisitos(anterior, nuevo)
+                    self.assertIn(esperado, cambios)
+                    self.assertEqual(len(cambios), 2 if modificar else 1)
+
     def test_requisitos_rechazan_intercambios_y_reutilizacion(self):
         anterior = especificacion().model_copy(deep=True)
         anterior.requisitos_funcionales.append(
@@ -314,6 +337,43 @@ class EspecificacionTests(unittest.TestCase):
 
 
 class SesionEspecificacionTests(unittest.TestCase):
+    def test_importa_varias_especificaciones_y_zip_con_selectores_reales(self):
+        prd = prd_ejemplo()
+        specs = [
+            exportar_especificacion(
+                especificacion(historia), PROYECTO, prd, tecnico_ejemplo(),
+                [{"rol": "user", "contenido": historia.identificador}],
+            )
+            for historia in prd.historias_usuario
+        ]
+        prd_texto, tecnico_texto = archivos()
+        app = AppTest.from_file(str(RUTA_APP), default_timeout=90).run()
+        app.file_uploader(key="subida_prd").set_value(
+            ("prd.md", prd_texto.encode("utf-8"), "text/markdown")
+        ).run()
+        app.file_uploader(key="subida_tecnico").set_value(
+            ("tecnico.md", tecnico_texto.encode("utf-8"), "text/markdown")
+        ).run()
+        app.file_uploader(key="subida_especificacion").set_value([
+            (f"spec-{i}.md", spec.encode("utf-8"), "text/markdown")
+            for i, spec in enumerate(specs)
+        ]).run()
+        boton(app, "Cargar proyecto").click().run()
+        self.assertEqual(set(app.session_state["especificaciones"]), {"HU-01", "HU-03"})
+        app.radio[0].set_value("ZIP").run()
+        paquete = exportar_proyecto_zip(prd_texto, tecnico_texto, {
+            historia.identificador: spec for historia, spec in zip(prd.historias_usuario, specs)
+        })
+        app.file_uploader(key="subida_zip").set_value(
+            ("proyecto.zip", paquete, "application/zip")
+        ).run()
+        self.assertTrue(boton(app, "Cargar proyecto").disabled)
+        app.checkbox[0].check().run()
+        boton(app, "Cargar proyecto").click().run()
+        self.assertEqual(set(app.session_state["especificaciones"]), {"HU-01", "HU-03"})
+        self.assertFalse(app.checkbox[0].value)
+        self.assertFalse(app.exception, app.exception)
+
     def test_requisito_retirado_no_se_reutiliza_tras_reimportar(self):
         app = cargar_app()
         app.selectbox(key="historia_seleccionada").set_value("HU-01").run()
@@ -329,6 +389,8 @@ class SesionEspecificacionTests(unittest.TestCase):
             app.chat_input[0].set_value("Eliminar la detección").run()
         with patch("cadenas.generar_especificacion", return_value=especificacion()):
             boton(app, "Generar especificación").click().run()
+        self.assertIn("RF-002", app.session_state["especificaciones_en_revision"]["HU-01"]["cambios"][0])
+        boton(app, "Aceptar cambios de requisitos").click().run()
         archivo = app.session_state["especificaciones"]["HU-01"]["archivo"]
 
         nuevo = AppTest.from_file(str(RUTA_APP), default_timeout=90).run()
@@ -356,6 +418,9 @@ class SesionEspecificacionTests(unittest.TestCase):
         with patch("cadenas.responder_conversacion", return_value="Entendido"):
             app.chat_input[0].set_value("Mostrar el contador").run()
         anterior = especificacion()
+        anterior.requisitos_funcionales.append(
+            Especificacion.Requisito(identificador="RF-002", descripcion="Avisar desconexión.")
+        )
         with patch("cadenas.generar_especificacion", return_value=anterior):
             boton(app, "Generar especificación").click().run()
         archivo_anterior = app.session_state["especificaciones"]["HU-01"]["archivo"]
@@ -363,11 +428,22 @@ class SesionEspecificacionTests(unittest.TestCase):
             app.chat_input[0].set_value("Actualizar el requisito").run()
         nuevo = anterior.model_copy(deep=True)
         nuevo.requisitos_funcionales[0].descripcion = "Mostrar el contador cada cinco segundos."
+        nuevo.requisitos_funcionales.pop()
         with patch("cadenas.generar_especificacion", return_value=nuevo):
             boton(app, "Generar especificación").click().run()
         self.assertEqual(app.session_state["especificaciones"]["HU-01"]["archivo"], archivo_anterior)
         self.assertTrue(any("RF-001" in m.value and "cinco segundos" in m.value
                             for m in app.markdown))
+        self.assertTrue(any("RF-002" in m.value and "(eliminado)" in m.value
+                            for m in app.markdown))
+        boton(app, "Volver a definición técnica").click().run()
+        with patch("cadenas.responder_conversacion", side_effect=RuntimeError("error")):
+            with self.assertLogs("speclab", level="ERROR"):
+                app.chat_input[0].set_value("Cambiar la conexión").run()
+        self.assertTrue(boton(app, "Aceptar cambios de requisitos").disabled)
+        boton(app, "Descartar mensaje fallido").click().run()
+        app.selectbox(key="historia_seleccionada").set_value("HU-01").run()
+        self.assertFalse(boton(app, "Aceptar cambios de requisitos").disabled)
         boton(app, "Aceptar cambios de requisitos").click().run()
         self.assertEqual(app.session_state["especificaciones"]["HU-01"]["documento"], nuevo)
         otra = nuevo.model_copy(deep=True)

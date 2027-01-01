@@ -76,6 +76,15 @@ def cambiar_historia() -> None:
         st.session_state.historia_activa = None
 
 
+def mensaje_pendiente(fase: str, historia: str | None = None) -> dict | None:
+    return next((
+        mensaje for mensaje in st.session_state.mensajes
+        if mensaje["fase"] == fase
+        and (fase != "especificacion" or mensaje.get("historia") == historia)
+        and mensaje.get("pendiente_reenvio")
+    ), None)
+
+
 def documentos_base_vigentes() -> bool:
     return bool(
         st.session_state.prd is not None
@@ -83,6 +92,8 @@ def documentos_base_vigentes() -> bool:
         and not st.session_state.prd_pendiente
         and not st.session_state.documento_tecnico_pendiente
         and st.session_state.inicio_edicion is None
+        and mensaje_pendiente("producto") is None
+        and mensaje_pendiente("tecnico") is None
     )
 
 

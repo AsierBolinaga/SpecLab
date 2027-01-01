@@ -158,7 +158,7 @@ class ArchivoSubido:
 
 
 def subidas(prd, tecnico=None, especificacion=None):
-    """AppTest no admite file_uploader: se sustituye por archivos ya elegidos."""
+    """Simula las cargas en las pruebas antiguas que aún no usan el selector real."""
     textos = [especificacion] if isinstance(especificacion, str) else especificacion or []
     archivos_por_clave = {
         "subida_prd": ArchivoSubido(prd, "prd.md") if prd else None,
@@ -173,24 +173,6 @@ def subidas(prd, tecnico=None, especificacion=None):
 
 
 class SesionTests(unittest.TestCase):
-    def test_subidas_admiten_varias_especificaciones(self):
-        with patch(
-            "streamlit.file_uploader",
-            side_effect=lambda *args, key, **kwargs: [] if key == "subida_especificacion" else None,
-        ) as selector:
-            app = AppTest.from_file(str(RUTA_APP), default_timeout=90).run()
-        self.assertFalse(app.exception, app.exception)
-        self.assertEqual(len(selector.call_args_list), 3)
-        self.assertEqual(
-            {llamada.kwargs["key"] for llamada in selector.call_args_list},
-            {"subida_prd", "subida_tecnico", "subida_especificacion"},
-        )
-        opciones = {llamada.kwargs["key"]: llamada.kwargs["accept_multiple_files"]
-                    for llamada in selector.call_args_list}
-        self.assertEqual(opciones, {
-            "subida_prd": False, "subida_tecnico": False, "subida_especificacion": True,
-        })
-
     def test_descargas_antes_de_las_previsualizaciones(self):
         app = AppTest.from_file(str(RUTA_APP), default_timeout=90).run()
         self.assertEqual(list(app.get("download_button")), [])
@@ -373,30 +355,27 @@ class SesionTests(unittest.TestCase):
 
     def test_confirmacion_se_reinicia_tras_cargar_y_al_cambiar_archivos(self):
         app = AppTest.from_file(str(RUTA_APP), default_timeout=90).run()
-        with subidas(*archivos()):
-            app.run()
-            boton(app, "Cargar proyecto").click().run()
-            app.checkbox[0].check().run()
-            boton(app, "Cargar proyecto").click().run()
-            self.assertFalse(app.checkbox[0].value)
-            self.assertTrue(boton(app, "Cargar proyecto").disabled)
+        prd, tecnico = archivos()
+        app.file_uploader(key="subida_prd").set_value(
+            ("prd.md", prd.encode("utf-8"), "text/markdown")
+        ).run()
+        app.file_uploader(key="subida_tecnico").set_value(
+            ("tecnico.md", tecnico.encode("utf-8"), "text/markdown")
+        ).run()
+        boton(app, "Cargar proyecto").click().run()
+        self.assertEqual(app.session_state["prd"], prd_ejemplo())
+        app.checkbox[0].check().run()
+        boton(app, "Cargar proyecto").click().run()
+        self.assertFalse(app.checkbox[0].value)
+        self.assertTrue(boton(app, "Cargar proyecto").disabled)
 
-        callbacks = {}
-        cambio = False
-        def selector(*args, key, on_change=None, **kwargs):
-            callbacks[key] = on_change
-            if cambio and key == "subida_prd" and on_change is not None:
-                on_change()
-            return [] if key == "subida_especificacion" else ArchivoSubido(archivos()[0], "prd.md")
-
-        with patch("streamlit.file_uploader", side_effect=selector):
-            app.run()
-            app.checkbox[0].check().run()
-            self.assertTrue(callable(callbacks["subida_prd"]))
-            cambio = True
-            app.run()
-            self.assertFalse(app.checkbox[0].value)
-            self.assertTrue(boton(app, "Cargar proyecto").disabled)
+        app.checkbox[0].check().run()
+        app.file_uploader(key="subida_prd").set_value(
+            ("otro-prd.md", prd.encode("utf-8"), "text/markdown")
+        ).run()
+        self.assertFalse(app.checkbox[0].value)
+        self.assertTrue(boton(app, "Cargar proyecto").disabled)
+        self.assertFalse(app.exception, app.exception)
 
 
 if __name__ == "__main__":

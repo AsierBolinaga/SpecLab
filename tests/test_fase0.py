@@ -268,6 +268,81 @@ class EntrevistaTests(unittest.TestCase):
 
 
 class SesionTests(unittest.TestCase):
+    def test_producto_fallido_bloquea_generacion_hasta_resolver(self):
+        app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py"),
+                                default_timeout=90).run()
+        app.session_state["api_key"] = "test-key-not-real"
+        app.run()
+        with patch("cadenas.responder_conversacion", return_value="Entendido"):
+            app.chat_input[0].set_value("Quiero un contador").run()
+        with patch("cadenas.responder_conversacion", side_effect=RuntimeError("error")):
+            app.chat_input[0].set_value("Debe actualizarse cada cinco segundos").run()
+        self.assertTrue(boton(app, "Generar PRD").disabled)
+        self.assertTrue(app.chat_input[0].disabled)
+        with patch("cadenas.responder_conversacion", return_value="Entendido") as responder:
+            boton(app, "Reintentar mensaje").click().run()
+        self.assertEqual(responder.call_args.args[0], "Debe actualizarse cada cinco segundos")
+        self.assertFalse(boton(app, "Generar PRD").disabled)
+
+    def test_tecnico_fallido_bloquea_generacion_y_descartar_conserva_estado(self):
+        app = cargar_app()
+        app.session_state["documento_tecnico"] = propuesta()
+        app.session_state["preferencias_tecnicas"] = ["Usar Bluetooth"]
+        app.run()
+        with patch("cadenas.responder_conversacion", side_effect=RuntimeError("error")):
+            app.chat_input[0].set_value("Descarta Bluetooth. Utilizaremos Wi-Fi.").run()
+        self.assertTrue(boton(app, "Generar documento técnico").disabled)
+        self.assertFalse(any(s.key == "historia_seleccionada" for s in app.selectbox))
+        boton(app, "Descartar mensaje fallido").click().run()
+        self.assertFalse(boton(app, "Generar documento técnico").disabled)
+        self.assertEqual(app.session_state["preferencias_tecnicas"], ["Usar Bluetooth"])
+        self.assertFalse(app.session_state["documento_tecnico_pendiente"])
+        self.assertTrue(any("Mensaje descartado" in c.value for c in app.caption))
+
+    def test_descartar_producto_tras_reintentos_restaura_estado_de_edicion(self):
+        app = cargar_app()
+        app.session_state["documento_tecnico"] = propuesta()
+        app.session_state["documento_tecnico_pendiente"] = True
+        app.run()
+        boton(app, "Modificar PRD").click().run()
+        with patch("cadenas.responder_conversacion",
+                   side_effect=[RuntimeError("error"), RuntimeError("error"), ""]):
+            with self.assertLogs("speclab", level="ERROR"):
+                app.chat_input[0].set_value("Cambiar el contador").run()
+                boton(app, "Reintentar mensaje").click().run()
+                boton(app, "Reintentar mensaje").click().run()
+        self.assertTrue(app.session_state["prd_pendiente"])
+        self.assertTrue(boton(app, "Generar PRD").disabled)
+        boton(app, "Descartar mensaje fallido").click().run()
+        self.assertFalse(app.session_state["prd_pendiente"])
+        self.assertTrue(app.session_state["documento_tecnico_pendiente"])
+        boton(app, "Cancelar edición del PRD").click().run()
+        self.assertEqual(app.session_state["prd"], ejemplo())
+        self.assertTrue(app.session_state["documento_tecnico_pendiente"])
+        self.assertFalse(any(m.get("pendiente_reenvio") for m in app.session_state["mensajes"]))
+
+    def test_reintento_tecnico_aplica_correccion_al_generador(self):
+        app = cargar_app()
+        app.session_state["documento_tecnico"] = propuesta()
+        with patch("cadenas.responder_conversacion",
+                   side_effect=[RuntimeError("error"), turno("Conexión", "Wi-Fi", "confirmada")]):
+            with self.assertLogs("speclab", level="ERROR"):
+                app.chat_input[0].set_value("Usaremos Wi-Fi").run()
+            boton(app, "Reintentar mensaje").click().run()
+        fuente = Document(page_content="Web", metadata={"source": "web.md", "chunk_index": 0})
+        with (
+            patch("indexador.asegurar_indice", return_value=False),
+            patch("rag.recuperar_documentos", return_value=[fuente]),
+            patch("cadenas.generar_documento_tecnico", return_value=propuesta()) as generar,
+        ):
+            boton(app, "Generar documento técnico").click().run()
+        self.assertIn("Wi-Fi", generar.call_args.args[1])
+        self.assertEqual(
+            sum(m["contenido"] == "Usaremos Wi-Fi" and not m.get("fallido")
+                for m in app.session_state["mensajes"]), 1,
+        )
+        self.assertFalse(app.exception, app.exception)
+
     def test_flujo_desde_idea_hasta_descargas_con_respuestas_json(self):
         # Solo simulamos la generación remota y el acceso al índice. El adaptador
         # de LangChain, los prompts y los parsers Pydantic son los de la aplicación.
@@ -348,7 +423,7 @@ class SesionTests(unittest.TestCase):
             self.assertFalse(app.exception, app.exception)
             self.assertTrue(boton(app, "Generar documento técnico").disabled)
             self.assertNotIn("test-key-not-real", app.session_state["error"])
-            app.chat_input[0].set_value("La primera").run()
+            boton(app, "Reintentar mensaje").click().run()
         dato = app.session_state["decisiones_tecnicas"]["conexion"]
         self.assertEqual(dato["pregunta"], "¿Evaluamos primero BLE o Wi-Fi?")
         self.assertEqual(dato["respuesta"], "La primera")
@@ -398,7 +473,7 @@ class SesionTests(unittest.TestCase):
         ):
             app.chat_input[0].set_value("Quiero un contador").run()
             self.assertTrue(boton(app, "Generar PRD").disabled)
-            app.chat_input[0].set_value("Quiero un contador").run()
+            boton(app, "Reintentar mensaje").click().run()
         self.assertFalse(app.exception, app.exception)
         self.assertNotIn("credential-must-not-be-logged", registros.output[0])
         self.assertNotIn("Quiero un contador", historiales[1])

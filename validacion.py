@@ -210,9 +210,8 @@ def cambios_ambiguos_requisitos(anterior: Especificacion, nuevo: Especificacion)
     ]
     retirados = antes.keys() - despues.keys()
     nuevos = despues.keys() - antes.keys()
-    if retirados and nuevos:
-        cambios.extend((identificador, antes[identificador], "(eliminado)")
-                       for identificador in sorted(retirados))
-        cambios.extend((identificador, "(nuevo)", despues[identificador])
-                       for identificador in sorted(nuevos))
+    cambios.extend((identificador, antes[identificador], "(eliminado)")
+                   for identificador in sorted(retirados))
+    cambios.extend((identificador, "(nuevo)", despues[identificador])
+                   for identificador in sorted(nuevos))
     return cambios
