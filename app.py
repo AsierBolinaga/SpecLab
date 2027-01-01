@@ -574,6 +574,8 @@ with col_conversacion:
             )
             entrada = {"rol": "user", "contenido": mensaje, "fase": fase}
             st.session_state.mensajes.append(entrada)
+            with st.chat_message("user"):
+                st.markdown(mensaje)
             try:
                 with st.spinner("SpecLab está preparando una respuesta..."):
                     turno = responder_conversacion(

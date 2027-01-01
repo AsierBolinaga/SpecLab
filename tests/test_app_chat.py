@@ -6,6 +6,7 @@ from unittest.mock import Mock, patch
 from langchain_core.messages import AIMessage
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_google_genai.chat_models import GoogleAuthenticationError
+import streamlit as st
 from streamlit.testing.v1 import AppTest
 
 # AppTest asigna session_state fuera de una ejecuci?n y Streamlit avisa en cada asignaci?n.
@@ -14,6 +15,38 @@ logging.getLogger("streamlit.runtime.scriptrunner_utils.script_run_context").add
 )
 
 class ConversacionAppTest(unittest.TestCase):
+    def test_muestra_mensaje_antes_de_invocar_modelo(self) -> None:
+        ruta_app = Path(__file__).resolve().parents[1] / "app.py"
+        app = AppTest.from_file(str(ruta_app), default_timeout=120).run()
+        app.session_state["api_key"] = "test-key-not-real"
+        app.run(timeout=120)
+        capturas = []
+
+        with (
+            patch.object(st, "chat_message", wraps=st.chat_message) as burbuja,
+            patch.object(st, "markdown", wraps=st.markdown) as markdown,
+        ):
+            def responder(*args, **kwargs):
+                capturas.append((list(burbuja.call_args_list), list(markdown.call_args_list)))
+                return AIMessage(content="Respuesta simulada")
+
+            with patch.object(ChatGoogleGenerativeAI, "invoke", side_effect=responder):
+                app.chat_input[0].set_value("Mensaje de prueba").run(timeout=120)
+
+        self.assertFalse(app.exception, app.exception)
+        self.assertEqual(len(capturas), 1)
+        burbujas, textos = capturas[0]
+        self.assertEqual(burbujas[-1].args[0], "user")
+        self.assertEqual(textos[-1].args[0], "Mensaje de prueba")
+        self.assertEqual(
+            [m["contenido"] for m in app.session_state["mensajes"][-2:]],
+            ["Mensaje de prueba", "Respuesta simulada"],
+        )
+        self.assertEqual(
+            sum(m["contenido"] == "Mensaje de prueba" for m in app.session_state["mensajes"]),
+            1,
+        )
+
     def test_historial_respuesta_y_error_de_proveedor(self) -> None:
         invocar_simulado = Mock(
             side_effect=[
@@ -60,6 +93,9 @@ class ConversacionAppTest(unittest.TestCase):
             self.assertEqual(app.session_state["mensajes"][-1]["rol"], "user")
             self.assertIn("GoogleAuthenticationError", app.session_state["error"])
             self.assertEqual(len(app.session_state["mensajes"]), 4)
+            self.assertEqual(
+                sum(m.value == "Provocar fallo" for m in app.markdown), 1
+            )
 
 
 if __name__ == "__main__":
