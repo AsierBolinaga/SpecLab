@@ -6,6 +6,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.runnables import RunnableLambda
+import streamlit as st
 from streamlit.testing.v1 import AppTest
 
 from cadenas import generar_especificacion, responder_conversacion
@@ -13,7 +14,7 @@ from esquemas import BorradorEspecificacion, Especificacion
 from exportadores import historias_a_csv, nombre_archivo_especificacion
 from persistencia import (
     ErrorCarga, cargar_proyecto, cargar_proyecto_zip, exportar_especificacion,
-    exportar_proyecto_zip,
+    exportar_prd, exportar_proyecto_zip,
 )
 from test_fase1 import (
     PROYECTO, RUTA_APP, archivos, boton, prd_ejemplo, subidas, tecnico_ejemplo,
@@ -89,6 +90,36 @@ class EspecificacionTests(unittest.TestCase):
         solo_prd = cargar_proyecto_zip(exportar_proyecto_zip(archivos()[0], None, {}))
         self.assertIsNone(solo_prd.tecnico)
         self.assertIsNone(solo_prd.historias_csv)
+
+    def test_zip_con_nombre_recupera_todas_las_historias(self):
+        prd = prd_ejemplo()
+        tecnico = tecnico_ejemplo()
+        texto_prd = exportar_prd(
+            prd, PROYECTO, {"CU-01", "HU-01", "HU-02", "HU-03"},
+            nombre_proyecto="Mi contador Ñ",
+        )
+        specs = {
+            historia.identificador: exportar_especificacion(
+                especificacion(historia), PROYECTO, prd, tecnico,
+                [{"rol": "user", "contenido": historia.identificador}],
+            )
+            for historia in prd.historias_usuario
+        }
+        zip_bytes = exportar_proyecto_zip(
+            texto_prd, archivos()[1], specs, historias_a_csv(prd),
+        )
+        with ZipFile(BytesIO(zip_bytes)) as paquete:
+            self.assertEqual(set(paquete.namelist()), {
+                "mi_contador_n_prd.md",
+                "mi_contador_n_documento-tecnico.md",
+                "mi_contador_n_historias-usuario.csv",
+                "mi_contador_n_001_visualizar_el_contador_spec.md",
+                "mi_contador_n_003_detectar_desconexiones_spec.md",
+            })
+        recuperado = cargar_proyecto_zip(zip_bytes)
+        self.assertEqual(recuperado.nombre_proyecto, "Mi contador Ñ")
+        self.assertEqual(set(recuperado.especificaciones), {"HU-01", "HU-03"})
+        self.assertEqual(recuperado.especificaciones["HU-03"].mensajes[0]["contenido"], "HU-03")
 
     def test_zip_rechaza_incompatibilidades_y_archivos_invalidos(self):
         prd = prd_ejemplo()
@@ -279,6 +310,21 @@ class SesionEspecificacionTests(unittest.TestCase):
             self.assertIn("Descargar toda la documentación (.zip)",
                           [b.label for b in app.get("download_button")])
 
+            with patch("streamlit.download_button", wraps=st.download_button) as descargas:
+                app.text_input(key="nombre_proyecto_entrada").set_value("Mi proyecto").run()
+            llamadas = {llamada.kwargs["key"]: llamada.kwargs
+                        for llamada in descargas.call_args_list}
+            self.assertEqual(llamadas["descargar_especificacion"]["file_name"],
+                             "mi_proyecto_001_visualizar_el_contador_spec.md")
+            self.assertEqual(llamadas["descargar_historias_csv"]["file_name"],
+                             "mi_proyecto_historias-usuario.csv")
+            zip_renombrado = llamadas["descargar_proyecto_zip"]["data"]
+            self.assertEqual(cargar_proyecto_zip(zip_renombrado).nombre_proyecto, "Mi proyecto")
+
+            subido.contenido = zip_renombrado
+            app.checkbox[0].check().run()
+            boton(app, "Cargar proyecto").click().run()
+            self.assertEqual(app.text_input(key="nombre_proyecto_entrada").value, "Mi proyecto")
             subido.contenido = b"archivo invalido"
             app.checkbox[0].check().run()
             boton(app, "Cargar proyecto").click().run()

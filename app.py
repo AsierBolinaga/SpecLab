@@ -31,7 +31,9 @@ from exportadores import (
     especificacion_a_markdown,
     historias_a_csv,
     nombre_archivo_especificacion,
+    nombre_archivo_proyecto,
     prd_a_markdown,
+    prefijo_proyecto,
     secciones_markdown,
 )
 from indexador import asegurar_indice
@@ -87,6 +89,7 @@ def _valores_iniciales() -> dict:
         ],
         "fase": "producto",
         "proyecto_id": uuid.uuid4().hex,
+        "nombre_proyecto": "",
         "preferencias_tecnicas": [],
         "decisiones_tecnicas": {},
         "ids_reservados": set(),
@@ -137,12 +140,14 @@ def aplicar_proyecto(proyecto: ProyectoCargado) -> None:
     reiniciar_estado()
     estado = st.session_state
     estado.proyecto_id = proyecto.proyecto_id
+    estado.nombre_proyecto = proyecto.nombre_proyecto or ""
     estado.prd = proyecto.prd
     estado.prd_markdown = prd_a_markdown(proyecto.prd)
     estado.historias_csv = proyecto.historias_csv
     estado.ids_reservados = set(proyecto.ids_reservados)
     estado.prd_archivo = exportar_prd(
-        proyecto.prd, proyecto.proyecto_id, estado.ids_reservados
+        proyecto.prd, proyecto.proyecto_id, estado.ids_reservados,
+        nombre_proyecto=proyecto.nombre_proyecto,
     )
     estado.fase = "tecnico"
     tecnico = proyecto.tecnico
@@ -247,6 +252,20 @@ def buscar_historia(identificador: str | None):
     return next((h for h in prd.historias_usuario if h.identificador == identificador), None)
 
 
+def cambiar_nombre_proyecto() -> None:
+    nombre = st.session_state.nombre_proyecto_entrada.strip()
+    st.session_state.nombre_proyecto = nombre
+    try:
+        prefijo_proyecto(nombre)
+    except ValueError:
+        return
+    if st.session_state.prd is not None:
+        st.session_state.prd_archivo = exportar_prd(
+            st.session_state.prd, st.session_state.proyecto_id,
+            st.session_state.ids_reservados, nombre_proyecto=nombre,
+        )
+
+
 def previsualizar_documento(markdown: str) -> None:
     preambulo, secciones = secciones_markdown(markdown)
     if preambulo.strip():
@@ -272,6 +291,30 @@ def _registrar_error(etapa: str, error: Exception) -> None:
 iniciar_estado()
 
 st.sidebar.header("Configuración")
+if st.session_state.get("nombre_proyecto_entrada") != st.session_state.nombre_proyecto:
+    st.session_state.nombre_proyecto_entrada = st.session_state.nombre_proyecto
+st.sidebar.text_input(
+    "Nombre del proyecto",
+    key="nombre_proyecto_entrada",
+    max_chars=100,
+    on_change=cambiar_nombre_proyecto,
+    help="Se guarda con el proyecto y se utiliza para nombrar las descargas.",
+)
+try:
+    prefijo_proyecto(st.session_state.nombre_proyecto)
+except ValueError:
+    nombre_valido = False
+    st.sidebar.warning("Indica un nombre con alguna letra o número para habilitar las descargas.")
+else:
+    nombre_valido = True
+
+
+def nombre_descarga(archivo: str) -> str | None:
+    if not nombre_valido:
+        return None
+    return nombre_archivo_proyecto(st.session_state.nombre_proyecto, archivo)
+
+
 api_key = st.sidebar.text_input(
     "API key de Google",
     type="password",
@@ -470,6 +513,7 @@ if generar_prd_pulsado and llm is not None:
             nuevo_prd,
             st.session_state.proyecto_id,
             st.session_state.ids_reservados,
+            nombre_proyecto=st.session_state.nombre_proyecto if nombre_valido else None,
         )
         st.session_state.historias_csv = None
         st.session_state.prd_pendiente = False
@@ -665,6 +709,7 @@ if (
 
 if st.sidebar.button("Vaciar sesión", use_container_width=True):
     reiniciar_estado()
+    st.rerun()
 st.sidebar.caption("Descarga los documentos desde el panel de resultados.")
 
 hay_trabajo = st.session_state.prd is not None or any(
@@ -930,25 +975,30 @@ with col_documentos:
         st.download_button(
             "Descargar PRD (.md)",
             data=st.session_state.prd_archivo,
-            file_name="prd.md",
+            file_name=nombre_descarga("prd.md"),
             mime="text/markdown; charset=utf-8",
             key="descargar_prd",
+            disabled=not nombre_valido,
         )
     if st.session_state.documento_tecnico_markdown and st.session_state.documento_tecnico_archivo:
         st.download_button(
             "Descargar documento técnico (.md)",
             data=st.session_state.documento_tecnico_archivo,
-            file_name="documento-tecnico.md",
+            file_name=nombre_descarga("documento-tecnico.md"),
             mime="text/markdown; charset=utf-8",
             key="descargar_documento_tecnico",
+            disabled=not nombre_valido,
         )
     if especificacion_actual is not None:
         st.download_button(
             "Descargar especificación (.md)",
             data=especificacion_actual["archivo"],
-            file_name=nombre_archivo_especificacion(especificacion_actual["documento"].historia),
+            file_name=nombre_descarga(
+                nombre_archivo_especificacion(especificacion_actual["documento"].historia)
+            ),
             mime="text/markdown; charset=utf-8",
             key="descargar_especificacion",
+            disabled=not nombre_valido,
         )
     if (
         st.session_state.prd_markdown
@@ -958,9 +1008,10 @@ with col_documentos:
         st.download_button(
             "Descargar historias de usuario (.csv)",
             data=st.session_state.historias_csv,
-            file_name="historias-usuario.csv",
+            file_name=nombre_descarga("historias-usuario.csv"),
             mime="text/csv; charset=utf-8",
             key="descargar_historias_csv",
+            disabled=not nombre_valido,
         )
 
     if st.session_state.prd_archivo:
@@ -981,9 +1032,10 @@ with col_documentos:
             st.download_button(
                 "Descargar toda la documentación (.zip)",
                 data=proyecto_zip,
-                file_name="speclab-proyecto.zip",
+                file_name=nombre_descarga("proyecto.zip"),
                 mime="application/zip",
                 key="descargar_proyecto_zip",
+                disabled=not nombre_valido,
             )
             st.caption(
                 "El ZIP contiene las últimas versiones descargables. Los cambios y "

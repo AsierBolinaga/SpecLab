@@ -196,6 +196,20 @@ def nombre_archivo_especificacion(historia: PRD.HistoriaUsuario) -> str:
     return f"{numero:03d}_{titulo}_spec.md"
 
 
+def prefijo_proyecto(nombre: str) -> str:
+    nombre = unicodedata.normalize("NFKD", nombre.strip().casefold())
+    nombre = "".join(caracter for caracter in nombre if not unicodedata.combining(caracter))
+    nombre = "".join(caracter if caracter.isalnum() else "_" for caracter in nombre)
+    nombre = re.sub(r"_+", "_", nombre).strip("_")[:60].rstrip("_")
+    if not nombre:
+        raise ValueError("El nombre del proyecto debe incluir alguna letra o número.")
+    return nombre
+
+
+def nombre_archivo_proyecto(nombre: str, archivo: str) -> str:
+    return f"{prefijo_proyecto(nombre)}_{archivo}"
+
+
 def historias_a_csv(prd: PRD) -> str:
     """Convierte las historias de un PRD validado a filas CSV."""
     salida = StringIO(newline="")

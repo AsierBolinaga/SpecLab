@@ -16,7 +16,7 @@ SpecLab es un asistente conversacional que transforma una idea de software en un
 
 La aplicación está disponible en [ab-speclab.streamlit.app](https://ab-speclab.streamlit.app).
 
-1. Introduce una API key de Google en la barra lateral y selecciona el modelo.
+1. Asigna un **nombre al proyecto** en la barra lateral. Es obligatorio para descargar archivos y se utiliza para nombrarlos. Introduce también una API key de Google y selecciona el modelo.
 2. Describe el producto en el chat y continúa la conversación para concretar sus requisitos.
 3. Pulsa **Generar PRD** cuando esté disponible.
 4. Si necesitas corregirlo, pulsa **Modificar PRD**, explica el cambio en el chat y vuelve a generar el PRD. La versión anterior permanece disponible hasta que se genere otra válida. **Cancelar edición del PRD** descarta los turnos de esa edición y recupera el estado previo.
@@ -26,18 +26,20 @@ La aplicación está disponible en [ab-speclab.streamlit.app](https://ab-speclab
 8. Con el PRD y el documento técnico vigentes, elige una historia: se abrirá automáticamente su entrevista. Responde a las preguntas del chat y pulsa **Generar especificación**. Revisa las secciones y las cuestiones pendientes antes de descargar el Markdown.
 9. Para trabajar con otra historia, selecciónala. Cada historia conserva su propia entrevista y su última especificación válida durante la sesión. Para revisar el documento técnico, usa **Volver a definición técnica**; para regresar a la historia seleccionada, pulsa **Preparar especificación**.
 
-También puedes descargar toda la documentación generada en un ZIP: incluye el PRD, el documento técnico, las especificaciones de todas las historias y el CSV, cuando estén disponibles. Si algún archivo corresponde a una revisión incompatible, se bloquea el ZIP y se indica el motivo; las descargas individuales siguen disponibles.
+También puedes descargar toda la documentación generada en un ZIP: incluye el PRD, el documento técnico, las especificaciones de todas las historias y el CSV, cuando estén disponibles. Para un proyecto llamado «Mi contador», por ejemplo, los archivos se nombran `mi_contador_prd.md` y `mi_contador_proyecto.zip`. Si algún archivo corresponde a una revisión incompatible, se bloquea el ZIP y se indica el motivo; las descargas individuales siguen disponibles.
 
 ### Retomar un proyecto en otra sesión
 
 No necesitas la API key para cargar los documentos ni para elegir una historia.
 
 1. Abre **Retomar proyecto desde Markdown o ZIP** en la barra lateral.
-2. Selecciona **ZIP** y carga el archivo descargado desde SpecLab; o selecciona **Markdown** y carga un único `prd.md` y, opcionalmente, un único `documento-tecnico.md` y varias especificaciones, como máximo una por historia. Todas deben corresponder al mismo proyecto y a esas versiones del PRD y del documento técnico.
+2. Selecciona **ZIP** y carga el archivo descargado desde SpecLab; o selecciona **Markdown** y carga un único PRD y, opcionalmente, un único documento técnico y varias especificaciones, como máximo una por historia. Todas deben corresponder al mismo proyecto y a esas versiones del PRD y del documento técnico.
 3. Si la sesión ya tiene trabajo, marca **Sustituir el trabajo de esta sesión**. Después pulsa **Cargar proyecto**.
 4. Con solo el PRD, continúa la definición técnica en el chat. Con ambos documentos, elige una historia para iniciar su entrevista. Si cargas especificaciones, se abre inicialmente la entrevista de la primera; puedes seleccionar otra historia para continuar la suya.
 
 Solo se pueden cargar Markdown compatibles descargados de SpecLab y sin editar: cada archivo incluye, al final, un comentario con los datos necesarios para reconstruirlo. Si se rechaza una carga, se indica el motivo y la sesión actual no cambia. Se recuperan los documentos, las decisiones técnicas y las fuentes usadas. Una especificación incluye además los mensajes válidos de su entrevista hasta la generación: tenlo en cuenta antes de compartirla. No se recuperan las conversaciones de producto y técnica.
+
+El nombre se guarda en el PRD y se recupera al importar el proyecto. Los archivos y ZIP anteriores siguen siendo compatibles: si no contienen un nombre, asígnaselo en configuración antes de descargar. Puedes cambiarlo sin regenerar los documentos; los nombres de las descargas se actualizarán.
 
 Si una entrevista continúa o cambian los documentos de partida, la aplicación avisa de que la especificación necesita revisión y conserva la última versión válida para descargar. La comprobación de estructura no sustituye la revisión de los requisitos y las cuestiones pendientes.
 

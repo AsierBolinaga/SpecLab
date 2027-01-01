@@ -6,10 +6,11 @@ import unittest
 from unittest.mock import patch
 
 from langchain_google_genai import ChatGoogleGenerativeAI
+import streamlit as st
 from streamlit.testing.v1 import AppTest
 
 from esquemas import DocumentoTecnico, PRD
-from exportadores import historias_a_csv, secciones_markdown
+from exportadores import historias_a_csv, nombre_archivo_proyecto, secciones_markdown
 from persistencia import (
     ErrorCarga,
     cargar_proyecto,
@@ -70,6 +71,24 @@ def archivos(prd=None, proyecto=PROYECTO, prd_tecnico=None):
 
 
 class FormatoTests(unittest.TestCase):
+    def test_nombre_proyecto_en_prd_y_compatibilidad_anterior(self):
+        anterior = archivos()[0]
+        self.assertIsNone(cargar_proyecto(anterior).nombre_proyecto)
+        nuevo = exportar_prd(
+            prd_ejemplo(), PROYECTO, {"CU-01", "HU-01", "HU-02", "HU-03"},
+            nombre_proyecto="Contador Ñandú",
+        )
+        recuperado = cargar_proyecto(nuevo, archivos()[1])
+        self.assertEqual(recuperado.nombre_proyecto, "Contador Ñandú")
+        self.assertEqual(recuperado.prd, prd_ejemplo())
+        self.assertEqual(
+            nombre_archivo_proyecto("Contador Ñandú / 2027", "prd.md"),
+            "contador_nandu_2027_prd.md",
+        )
+        self.assertEqual(nombre_archivo_proyecto("项目", "proyecto.zip"), "项目_proyecto.zip")
+        with self.assertRaisesRegex(ValueError, "letra o número"):
+            nombre_archivo_proyecto("... 🧭", "prd.md")
+
     def test_previsualizacion_no_separa_encabezados_en_bloques_de_codigo(self):
         markdown = (
             "# PRD\n\n## Introducción\n\nTexto.\n\n```md\n## No es sección\n```\n\n"
@@ -174,6 +193,7 @@ class SesionTests(unittest.TestCase):
     def test_descargas_antes_de_las_previsualizaciones(self):
         app = AppTest.from_file(str(RUTA_APP), default_timeout=90).run()
         self.assertEqual(list(app.get("download_button")), [])
+        app.text_input(key="nombre_proyecto_entrada").set_value("Contador").run()
 
         app.session_state["prd"] = prd_ejemplo()
         app.session_state["prd_markdown"] = "Previsualización PRD"
@@ -217,6 +237,41 @@ class SesionTests(unittest.TestCase):
         self.assertLess(csv, vista_prd)
         self.assertLess(vista_prd, vista_tecnica)
         self.assertEqual(len(app.warning), 2)
+
+    def test_nombre_obligatorio_renombrado_y_recuperacion_de_prd_antiguo(self):
+        app = AppTest.from_file(str(RUTA_APP), default_timeout=90).run()
+        with subidas(*archivos()):
+            app.run()
+            boton(app, "Cargar proyecto").click().run()
+        self.assertEqual(app.session_state["nombre_proyecto"], "")
+        self.assertTrue(all(b.proto.disabled for b in app.get("download_button")))
+        app.text_input(key="nombre_proyecto_entrada").set_value("...").run()
+        self.assertTrue(all(b.proto.disabled for b in app.get("download_button")))
+        self.assertTrue(any("nombre" in aviso.value.lower() for aviso in app.warning))
+
+        with patch("streamlit.download_button", wraps=st.download_button) as descargas:
+            app.text_input(key="nombre_proyecto_entrada").set_value("Contador Ñandú").run()
+        self.assertFalse(app.exception, app.exception)
+        self.assertFalse(any(b.proto.disabled for b in app.get("download_button")))
+        nombres = {llamada.kwargs["key"]: llamada.kwargs["file_name"]
+                   for llamada in descargas.call_args_list}
+        self.assertEqual(nombres["descargar_prd"], "contador_nandu_prd.md")
+        self.assertEqual(nombres["descargar_documento_tecnico"],
+                         "contador_nandu_documento-tecnico.md")
+        self.assertEqual(nombres["descargar_proyecto_zip"], "contador_nandu_proyecto.zip")
+        self.assertEqual(cargar_proyecto(app.session_state["prd_archivo"]).nombre_proyecto,
+                         "Contador Ñandú")
+        self.assertEqual(app.session_state["proyecto_id"], PROYECTO)
+
+        app.text_input(key="nombre_proyecto_entrada").set_value("Nuevo nombre").run()
+        self.assertEqual(cargar_proyecto(app.session_state["prd_archivo"]).nombre_proyecto,
+                         "Nuevo nombre")
+        self.assertEqual(app.session_state["proyecto_id"], PROYECTO)
+        self.assertIsNotNone(cargar_proyecto(
+            app.session_state["prd_archivo"], app.session_state["documento_tecnico_archivo"]
+        ).tecnico)
+        boton(app, "Vaciar sesión").click().run()
+        self.assertEqual(app.text_input(key="nombre_proyecto_entrada").value, "")
 
     def test_reanudar_sin_modelo_y_cambiar_de_historia(self):
         texto_prd, texto_tecnico = archivos()
