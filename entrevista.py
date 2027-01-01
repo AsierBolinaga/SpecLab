@@ -5,7 +5,7 @@ import unicodedata
 from esquemas import TurnoTecnico
 
 
-def _normalizar_tema(tema: str) -> str:
+def normalizar_tema(tema: str) -> str:
     sin_tildes = "".join(
         caracter
         for caracter in unicodedata.normalize("NFKD", tema.casefold())
@@ -18,7 +18,7 @@ def aplicar_turno(vigentes: dict, turno: TurnoTecnico, pregunta: str, respuesta:
     """Una corrección reemplaza su tema y conserva los restantes."""
     resultado = vigentes.copy()
     for cambio in turno.cambios:
-        clave = _normalizar_tema(cambio.tema)
+        clave = normalizar_tema(cambio.tema)
         resultado[clave] = {
             **cambio.model_dump(),
             "pregunta": pregunta,

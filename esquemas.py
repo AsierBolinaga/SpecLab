@@ -51,12 +51,15 @@ class DocumentoTecnico(BaseModel):
     decisiones_pendientes: list[str]
 
 
+EstadoDecision = Literal["confirmada", "por evaluar", "pendiente", "descartada"]
+
+
 class DecisionTecnica(BaseModel):
     """Cambio en un único tema, expresado sin depender de 'sí' o 'la primera'."""
 
     model_config = ConfigDict(str_strip_whitespace=True, str_min_length=1)
     tema: str
-    estado: Literal["confirmada", "por evaluar", "pendiente", "descartada"]
+    estado: EstadoDecision
     detalle: str
 
 

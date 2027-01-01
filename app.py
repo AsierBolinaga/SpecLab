@@ -1,6 +1,7 @@
 import logging
 from pathlib import Path
 import traceback
+import uuid
 
 import streamlit as st
 import chromadb.errors
@@ -30,6 +31,13 @@ from exportadores import (
     prd_a_markdown,
 )
 from indexador import asegurar_indice
+from persistencia import (
+    ErrorCarga,
+    ProyectoCargado,
+    cargar_proyecto,
+    exportar_prd,
+    exportar_tecnico,
+)
 from rag import (
     construir_consulta_tecnica,
     formatear_contexto_recuperado,
@@ -69,14 +77,17 @@ def _valores_iniciales() -> dict:
             }
         ],
         "fase": "producto",
+        "proyecto_id": uuid.uuid4().hex,
         "preferencias_tecnicas": [],
         "decisiones_tecnicas": {},
         "ids_reservados": set(),
         "inicio_edicion": None,
         "prd": None,
         "prd_markdown": None,
+        "prd_archivo": None,
         "documento_tecnico": None,
         "documento_tecnico_markdown": None,
+        "documento_tecnico_archivo": None,
         "historias_csv": None,
         "fuentes_recuperadas": [],
         "documento_tecnico_pendiente": False,
@@ -96,7 +107,55 @@ def reiniciar_estado() -> None:
     """Restablece la conversación y los resultados sin borrar la configuración."""
     for clave in _valores_iniciales():
         st.session_state.pop(clave, None)
+    st.session_state.pop("historia_seleccionada", None)
     iniciar_estado()
+
+
+def _texto_subido(archivo) -> str:
+    try:
+        return archivo.getvalue().decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise ErrorCarga(f"{archivo.name} no está codificado en UTF-8.") from None
+
+
+def aplicar_proyecto(proyecto: ProyectoCargado) -> None:
+    """Sustituye la sesión por un proyecto ya validado por completo."""
+    reiniciar_estado()
+    estado = st.session_state
+    estado.proyecto_id = proyecto.proyecto_id
+    estado.prd = proyecto.prd
+    estado.prd_markdown = prd_a_markdown(proyecto.prd)
+    estado.ids_reservados = set(proyecto.ids_reservados)
+    estado.prd_archivo = exportar_prd(
+        proyecto.prd, proyecto.proyecto_id, estado.ids_reservados
+    )
+    estado.fase = "tecnico"
+    tecnico = proyecto.tecnico
+    if tecnico is None:
+        aviso = (
+            "He cargado el PRD. Continuemos con la definición técnica: indica tus "
+            "preferencias o restricciones para preparar la propuesta."
+        )
+    else:
+        estado.documento_tecnico = tecnico.documento
+        estado.documento_tecnico_markdown = documento_tecnico_a_markdown(tecnico.documento)
+        estado.decisiones_tecnicas = tecnico.decisiones
+        estado.preferencias_tecnicas = tecnico.aclaraciones
+        estado.fuentes_recuperadas = tecnico.fuentes_recuperadas
+        estado.documento_tecnico_archivo = exportar_tecnico(
+            tecnico.documento,
+            proyecto.proyecto_id,
+            proyecto.prd,
+            tecnico.decisiones,
+            tecnico.aclaraciones,
+            tecnico.fuentes_recuperadas,
+        )
+        aviso = (
+            "He cargado el PRD y el documento técnico. Elige una historia de usuario "
+            "en el panel de resultados o continúa aquí si quieres revisar la propuesta técnica."
+        )
+    estado.mensajes = [{"rol": "assistant", "contenido": aviso, "fase": "tecnico"}]
+    estado.mensaje_exito = "Proyecto cargado y validado desde Markdown."
 
 
 def _registrar_error(etapa: str, error: Exception) -> None:
@@ -284,6 +343,11 @@ if generar_prd_pulsado and llm is not None:
         st.session_state.inicio_edicion = None
         st.session_state.prd = nuevo_prd
         st.session_state.prd_markdown = nuevo_prd_markdown
+        st.session_state.prd_archivo = exportar_prd(
+            nuevo_prd,
+            st.session_state.proyecto_id,
+            st.session_state.ids_reservados,
+        )
         st.session_state.historias_csv = None
         st.session_state.prd_pendiente = False
         st.session_state.fase = "tecnico"
@@ -397,6 +461,15 @@ if generar_documento_tecnico_pulsado and llm is not None:
             nuevo_documento_tecnico_markdown
         )
         st.session_state.fuentes_recuperadas = nuevas_fuentes
+        # El archivo fija el PRD, las decisiones y las fuentes usados en esta generación.
+        st.session_state.documento_tecnico_archivo = exportar_tecnico(
+            nuevo_documento_tecnico,
+            st.session_state.proyecto_id,
+            st.session_state.prd,
+            st.session_state.decisiones_tecnicas,
+            st.session_state.preferencias_tecnicas,
+            nuevas_fuentes,
+        )
         st.session_state.documento_tecnico_pendiente = False
         st.session_state.mensaje_exito = (
             "Documento técnico generado y validado con las fuentes recuperadas."
@@ -406,6 +479,44 @@ if generar_documento_tecnico_pulsado and llm is not None:
 if st.sidebar.button("Vaciar sesión", use_container_width=True):
     reiniciar_estado()
 st.sidebar.caption("Descarga los documentos desde el panel de resultados.")
+
+hay_trabajo = st.session_state.prd is not None or any(
+    mensaje["rol"] == "user" for mensaje in st.session_state.mensajes
+)
+with st.sidebar.expander("Retomar proyecto desde Markdown", expanded=not hay_trabajo):
+    st.caption(
+        "Carga el PRD para continuar con la definición técnica, o el PRD y su "
+        "documento técnico para elegir una historia. No se necesita la API key."
+    )
+    archivo_prd = st.file_uploader("PRD (.md)", type=["md"], key="subida_prd")
+    archivo_tecnico = st.file_uploader(
+        "Documento técnico (.md, opcional)", type=["md"], key="subida_tecnico"
+    )
+    reemplazar = True
+    if hay_trabajo:
+        reemplazar = st.checkbox(
+            "Sustituir el trabajo de esta sesión",
+            help="La conversación y los documentos actuales se perderán si no los has descargado.",
+        )
+    cargar_pulsado = st.button(
+        "Cargar proyecto",
+        disabled=archivo_prd is None or not reemplazar,
+        use_container_width=True,
+    )
+if cargar_pulsado:
+    st.session_state.mensaje_exito = None
+    try:
+        proyecto_cargado = cargar_proyecto(
+            _texto_subido(archivo_prd),
+            _texto_subido(archivo_tecnico) if archivo_tecnico is not None else None,
+        )
+    except ErrorCarga as error:
+        st.session_state.error = (
+            f"No se ha cargado el proyecto. {error} La sesión actual no ha cambiado."
+        )
+    else:
+        aplicar_proyecto(proyecto_cargado)
+    st.rerun()
 
 col_conversacion, col_documentos = st.columns([1.7, 1])
 
@@ -527,21 +638,64 @@ with col_conversacion:
             st.error("Configura una API key válida antes de enviar mensajes.")
 
 with col_documentos:
+    st.subheader("Historia de usuario")
+    documentos_vigentes = (
+        st.session_state.prd is not None
+        and st.session_state.documento_tecnico is not None
+        and not st.session_state.prd_pendiente
+        and not st.session_state.documento_tecnico_pendiente
+        and st.session_state.inicio_edicion is None
+    )
+    if documentos_vigentes:
+        historias = {
+            historia.identificador: historia
+            for historia in st.session_state.prd.historias_usuario
+        }
+        # La selección se guarda por ID; si la historia ya no existe, se descarta.
+        if st.session_state.get("historia_seleccionada") not in historias:
+            st.session_state.pop("historia_seleccionada", None)
+        elegida = st.selectbox(
+            "Historia con la que trabajar",
+            options=list(historias),
+            index=None,
+            format_func=lambda identificador: (
+                f"{identificador} — {historias[identificador].titulo}"
+            ),
+            placeholder="Elige una historia",
+            key="historia_seleccionada",
+        )
+        if elegida is not None:
+            historia = historias[elegida]
+            st.markdown(
+                f"**Caso de uso:** {historia.caso_uso_asociado}\n\n{historia.enunciado}"
+            )
+            st.markdown(
+                "**Criterios de aceptación:**\n\n"
+                + "\n".join(f"- {criterio}" for criterio in historia.criterios_aceptacion)
+            )
+    else:
+        st.caption(
+            "Disponible cuando haya un PRD y un documento técnico vigentes, "
+            "generados en la sesión o cargados desde Markdown."
+        )
+
+    st.divider()
     st.subheader("Archivos generados")
     if st.session_state.prd_markdown:
         if st.session_state.prd_pendiente:
             st.warning(
                 "Hay cambios de producto pendientes. Se muestra la última "
-                "versión válida del PRD; vuelve a generarlo."
+                "versión válida del PRD, que es la que se descarga; vuelve a generarlo."
             )
         st.markdown(st.session_state.prd_markdown)
-        st.download_button(
-            "Descargar PRD (.md)",
-            data=st.session_state.prd_markdown,
-            file_name="prd.md",
-            mime="text/markdown; charset=utf-8",
-            key="descargar_prd",
-        )
+        if st.session_state.prd_archivo:
+            st.download_button(
+                "Descargar PRD (.md)",
+                data=st.session_state.prd_archivo,
+                file_name="prd.md",
+                mime="text/markdown; charset=utf-8",
+                key="descargar_prd",
+            )
         if st.session_state.historias_csv and st.session_state.prd.historias_usuario:
             st.download_button(
                 "Descargar historias de usuario (.csv)",
@@ -558,17 +712,18 @@ with col_documentos:
         if st.session_state.documento_tecnico_pendiente:
             st.warning(
                 "Hay cambios pendientes. Este documento es la última "
-                "versión válida y debe regenerarse si cambia el PRD o las "
-                "preferencias técnicas."
+                "versión válida, que es la que se descarga, y debe regenerarse "
+                "si cambia el PRD o las preferencias técnicas."
             )
         st.markdown(st.session_state.documento_tecnico_markdown)
-        st.download_button(
-            "Descargar documento técnico (.md)",
-            data=st.session_state.documento_tecnico_markdown,
-            file_name="documento-tecnico.md",
-            mime="text/markdown; charset=utf-8",
-            key="descargar_documento_tecnico",
-        )
+        if st.session_state.documento_tecnico_archivo:
+            st.download_button(
+                "Descargar documento técnico (.md)",
+                data=st.session_state.documento_tecnico_archivo,
+                file_name="documento-tecnico.md",
+                mime="text/markdown; charset=utf-8",
+                key="descargar_documento_tecnico",
+            )
     else:
         st.info("El documento técnico aparecerá aquí cuando lo generes.")
 

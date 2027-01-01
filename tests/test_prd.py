@@ -1,5 +1,6 @@
 import csv
 from io import StringIO
+import logging
 from pathlib import Path
 import unittest
 from unittest.mock import Mock, patch
@@ -13,6 +14,10 @@ from cadenas import generar_prd
 from esquemas import PRD
 from exportadores import historias_a_csv, prd_a_markdown
 
+# AppTest asigna session_state fuera de una ejecuci?n y Streamlit avisa en cada asignaci?n.
+logging.getLogger("streamlit.runtime.scriptrunner_utils.script_run_context").addFilter(
+    lambda registro: "missing ScriptRunContext" not in registro.getMessage()
+)
 
 def crear_prd() -> PRD:
     return PRD(
@@ -146,7 +151,8 @@ class PRDTests(unittest.TestCase):
             app.run(timeout=120)
 
             boton = next(button for button in app.button if button.label == "Generar PRD")
-            boton.click().run(timeout=120)
+            with self.assertLogs("speclab", level="ERROR"):
+                boton.click().run(timeout=120)
             self.assertFalse(app.exception, app.exception)
             self.assertEqual(app.session_state["prd"], prd_anterior)
             self.assertEqual(
@@ -232,7 +238,8 @@ class PRDTests(unittest.TestCase):
             self.assertTrue(app.session_state["prd_pendiente"])
             self.assertTrue(app.session_state["documento_tecnico_pendiente"])
             self.assertEqual(app.session_state["historias_csv"], "CSV anterior")
-            next(b for b in app.button if b.label == "Generar PRD").click().run(timeout=120)
+            with self.assertLogs("speclab", level="ERROR"):
+                next(b for b in app.button if b.label == "Generar PRD").click().run(timeout=120)
             self.assertEqual(app.session_state["prd"], prd_anterior)
             self.assertEqual(app.session_state["historias_csv"], "CSV anterior")
             self.assertEqual(app.session_state["documento_tecnico_markdown"], "# Técnico anterior\n")

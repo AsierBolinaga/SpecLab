@@ -1,5 +1,6 @@
 """Regresiones de la fase 0. No usan credenciales ni servicios externos."""
 
+import logging
 from pathlib import Path
 import unittest
 from unittest.mock import Mock, patch
@@ -16,6 +17,7 @@ from cadenas import generar_prd, responder_conversacion
 from entrevista import aplicar_turno, contexto_generador, resumir_decisiones
 from esquemas import DocumentoTecnico, PRD, TurnoTecnico
 from exportadores import prd_a_markdown
+from persistencia import cargar_proyecto
 from prompts import (
     CONVERSACION_PRODUCTO_PROMPT,
     CONVERSACION_TECNICA_PROMPT,
@@ -29,6 +31,10 @@ from validacion import (
     validar_tecnico,
 )
 
+# AppTest asigna session_state fuera de una ejecuci?n y Streamlit avisa en cada asignaci?n.
+logging.getLogger("streamlit.runtime.scriptrunner_utils.script_run_context").addFilter(
+    lambda registro: "missing ScriptRunContext" not in registro.getMessage()
+)
 
 def ejemplo():
     return PRD(
@@ -295,6 +301,12 @@ class SesionTests(unittest.TestCase):
         self.assertEqual(app.session_state["fuentes_recuperadas"][0]["source"], "web.md")
         self.assertEqual({boton.label for boton in app.get("download_button")},
                          {"Descargar PRD (.md)", "Descargar documento técnico (.md)"})
+        # Fase 1: lo que se descarga tras generar se puede volver a cargar.
+        proyecto = cargar_proyecto(app.session_state["prd_archivo"],
+                                   app.session_state["documento_tecnico_archivo"])
+        self.assertEqual(proyecto.prd, ejemplo())
+        self.assertEqual(proyecto.tecnico.documento, propuesta())
+        self.assertEqual(proyecto.tecnico.decisiones, app.session_state["decisiones_tecnicas"])
 
     def test_pregunta_y_decision_llegan_hasta_el_generador(self):
         app = cargar_app()
@@ -322,7 +334,8 @@ class SesionTests(unittest.TestCase):
         app = cargar_app()
         with patch("cadenas.responder_conversacion",
                    side_effect=[RuntimeError("test-key-not-real"), turno()]):
-            app.chat_input[0].set_value("La primera").run()
+            with self.assertLogs("speclab", level="ERROR"):
+                app.chat_input[0].set_value("La primera").run()
             self.assertFalse(app.exception, app.exception)
             self.assertTrue(boton(app, "Generar documento técnico").disabled)
             self.assertNotIn("test-key-not-real", app.session_state["error"])
@@ -405,7 +418,8 @@ class SesionTests(unittest.TestCase):
         ):
             boton(app, "Modificar PRD").click().run()
             app.chat_input[0].set_value("Eliminar solo HU-02.").run()
-            boton(app, "Generar PRD").click().run()
+            with self.assertLogs("speclab", level="ERROR"):
+                boton(app, "Generar PRD").click().run()
             self.assertFalse(app.exception, app.exception)
             self.assertIn("HU-03", app.session_state["error"])
             self.assertEqual(app.session_state["prd"], ejemplo())

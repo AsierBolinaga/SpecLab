@@ -1,3 +1,4 @@
+import logging
 from pathlib import Path
 import unittest
 from unittest.mock import Mock, patch
@@ -12,6 +13,10 @@ from esquemas import DocumentoTecnico, PRD
 from exportadores import documento_tecnico_a_markdown
 from rag import construir_consulta_tecnica, formatear_contexto_recuperado
 
+# AppTest asigna session_state fuera de una ejecuci?n y Streamlit avisa en cada asignaci?n.
+logging.getLogger("streamlit.runtime.scriptrunner_utils.script_run_context").addFilter(
+    lambda registro: "missing ScriptRunContext" not in registro.getMessage()
+)
 
 FUENTE = "02_backend/postgresql.md"
 
@@ -184,7 +189,8 @@ class DocumentoTecnicoTests(unittest.TestCase):
                 for elemento in app.button
                 if elemento.label == "Generar documento técnico"
             )
-            boton.click().run(timeout=120)
+            with self.assertLogs("speclab", level="ERROR"):
+                boton.click().run(timeout=120)
             self.assertFalse(app.exception, app.exception)
             self.assertEqual(app.session_state["documento_tecnico"], documento_anterior)
             self.assertEqual(

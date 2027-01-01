@@ -9,6 +9,7 @@ SpecLab es un asistente conversacional que transforma una idea de software en un
 3. Definir preferencias y restricciones técnicas para la propuesta.
 4. Recuperar fragmentos relevantes del corpus y generar una propuesta técnica con fuentes.
 5. Descargar el PRD y el documento técnico en Markdown, y las historias de usuario en CSV.
+6. Retomar un proyecto en otra sesión cargando esos Markdown y elegir la historia de usuario con la que trabajar.
 
 ## Cómo usar SpecLab
 
@@ -21,6 +22,17 @@ La aplicación está disponible en [ab-speclab.streamlit.app](https://ab-speclab
 5. Añade las preferencias técnicas en la conversación. Revisa **Decisiones técnicas vigentes** y corrige en el chat las interpretaciones que lo necesiten.
 6. Pulsa **Generar documento técnico**. Si falta el índice, se preparará automáticamente: la creación de embeddings puede tardar y consumir cuota de Google. Revisa las fuentes y descarga los documentos desde el panel de resultados.
 7. Para exportar las historias, pulsa **Generar CSV de historias** y después descarga el archivo desde el panel de resultados.
+
+### Retomar un proyecto en otra sesión
+
+No necesitas la API key para cargar los documentos ni para elegir una historia.
+
+1. Abre **Retomar proyecto desde Markdown** en la barra lateral.
+2. Carga el `prd.md` descargado. Si también cargas su `documento-tecnico.md`, la aplicación comprueba que ambos pertenecen al mismo proyecto y que el documento técnico se generó con esa versión del PRD.
+3. Si la sesión ya tiene trabajo, marca **Sustituir el trabajo de esta sesión**. Después pulsa **Cargar proyecto**.
+4. Con solo el PRD, continúa la definición técnica en el chat. Con ambos documentos, elige una historia en **Historia de usuario**; puedes cambiar de historia sin volver a generar los documentos.
+
+Solo se pueden cargar los Markdown descargados con esta versión de SpecLab y sin editar: cada archivo incluye, al final, un comentario con los datos que la aplicación necesita para reconstruirlo. Si se rechaza una carga, se indica el motivo y la sesión actual no cambia. Se recuperan los documentos, las decisiones técnicas y las fuentes usadas, pero no la conversación anterior.
 
 La API key se usa para las llamadas a Gemini y a su modelo de embeddings. No la incluyas en el código, en la documentación ni en Git.
 

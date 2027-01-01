@@ -1,4 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -80,6 +82,7 @@ class IndexadorRagTests(unittest.TestCase):
             base_datos.mkdir()
 
             with (
+                redirect_stdout(StringIO()) as salida,
                 patch.object(indexador, "CORPUS_PATH", corpus),
                 patch.object(indexador, "CHROMA_DB_PATH", base_datos),
                 patch.object(
@@ -147,6 +150,7 @@ class IndexadorRagTests(unittest.TestCase):
                     api_key="clave-de-prueba"
                 )
                 self.assertEqual(cantidad_reindexada, cantidad)
+            self.assertEqual(salida.getvalue().count("Indexación completada"), 2)
 
     def test_validacion_de_consulta_clave_y_k(self) -> None:
         with self.assertRaisesRegex(ValueError, "consulta"):

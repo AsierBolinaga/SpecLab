@@ -1,3 +1,4 @@
+import logging
 from pathlib import Path
 import unittest
 from unittest.mock import Mock, patch
@@ -7,6 +8,10 @@ from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_google_genai.chat_models import GoogleAuthenticationError
 from streamlit.testing.v1 import AppTest
 
+# AppTest asigna session_state fuera de una ejecuci?n y Streamlit avisa en cada asignaci?n.
+logging.getLogger("streamlit.runtime.scriptrunner_utils.script_run_context").addFilter(
+    lambda registro: "missing ScriptRunContext" not in registro.getMessage()
+)
 
 class ConversacionAppTest(unittest.TestCase):
     def test_historial_respuesta_y_error_de_proveedor(self) -> None:
@@ -45,7 +50,8 @@ class ConversacionAppTest(unittest.TestCase):
                 ["ai", "human"],
             )
 
-            app.chat_input[0].set_value("Provocar fallo").run(timeout=120)
+            with self.assertLogs("speclab", level="ERROR"):
+                app.chat_input[0].set_value("Provocar fallo").run(timeout=120)
             self.assertFalse(app.exception, app.exception)
             self.assertEqual(
                 app.session_state["mensajes"][-1]["contenido"],
