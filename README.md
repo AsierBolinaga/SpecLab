@@ -23,8 +23,8 @@ La aplicación está disponible en [ab-speclab.streamlit.app](https://ab-speclab
 5. Añade las preferencias técnicas en la conversación. Revisa **Decisiones técnicas vigentes** y corrige en el chat las interpretaciones que lo necesiten.
 6. Pulsa **Generar documento técnico**. Si falta el índice, se preparará automáticamente: la creación de embeddings puede tardar y consumir cuota de Google. Revisa las fuentes y descarga los documentos con los botones situados antes de las previsualizaciones.
 7. Para exportar las historias, pulsa **Generar CSV de historias** y después descarga el archivo desde el panel de resultados.
-8. Con el PRD y el documento técnico vigentes, elige una historia y pulsa **Preparar especificación**. Responde a las preguntas del chat y pulsa **Generar especificación**. Revisa las secciones y las cuestiones pendientes antes de descargar el Markdown.
-9. Para trabajar con otra historia, selecciónala y pulsa **Preparar especificación**. Cada historia conserva su propia entrevista y su última especificación válida durante la sesión. Para revisar el documento técnico, usa **Volver a definición técnica**.
+8. Con el PRD y el documento técnico vigentes, elige una historia: se abrirá automáticamente su entrevista. Responde a las preguntas del chat y pulsa **Generar especificación**. Revisa las secciones y las cuestiones pendientes antes de descargar el Markdown.
+9. Para trabajar con otra historia, selecciónala. Cada historia conserva su propia entrevista y su última especificación válida durante la sesión. Para revisar el documento técnico, usa **Volver a definición técnica**; para regresar a la historia seleccionada, pulsa **Preparar especificación**.
 
 ### Retomar un proyecto en otra sesión
 
@@ -33,7 +33,7 @@ No necesitas la API key para cargar los documentos ni para elegir una historia.
 1. Abre **Retomar proyecto desde Markdown** en la barra lateral.
 2. Carga un único `prd.md` descargado. Opcionalmente, carga un único `documento-tecnico.md` asociado y varias especificaciones, como máximo una por historia. Todas deben corresponder al mismo proyecto y a esas versiones del PRD y del documento técnico.
 3. Si la sesión ya tiene trabajo, marca **Sustituir el trabajo de esta sesión**. Después pulsa **Cargar proyecto**.
-4. Con solo el PRD, continúa la definición técnica en el chat. Con ambos documentos, elige una historia y prepara su especificación. Si cargas especificaciones, se selecciona inicialmente la primera; puedes cambiar de historia y continuar cada entrevista con **Preparar especificación**.
+4. Con solo el PRD, continúa la definición técnica en el chat. Con ambos documentos, elige una historia para iniciar su entrevista. Si cargas especificaciones, se abre inicialmente la entrevista de la primera; puedes seleccionar otra historia para continuar la suya.
 
 Solo se pueden cargar Markdown compatibles descargados de SpecLab y sin editar: cada archivo incluye, al final, un comentario con los datos necesarios para reconstruirlo. Si se rechaza una carga, se indica el motivo y la sesión actual no cambia. Se recuperan los documentos, las decisiones técnicas y las fuentes usadas. Una especificación incluye además los mensajes válidos de su entrevista hasta la generación: tenlo en cuenta antes de compartirla. No se recuperan las conversaciones de producto y técnica.
 

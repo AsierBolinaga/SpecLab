@@ -162,11 +162,37 @@ class EspecificacionTests(unittest.TestCase):
 
 
 class SesionEspecificacionTests(unittest.TestCase):
+    def test_seleccionar_historia_inicia_entrevista_con_su_contexto(self):
+        app = cargar_app()
+        app.selectbox(key="historia_seleccionada").set_value("HU-01").run()
+
+        with patch("cadenas.responder_conversacion", return_value="Pregunta de alcance") as responder:
+            app.chat_input[0].set_value("Vamos con la historia seleccionada").run()
+
+        self.assertFalse(app.exception, app.exception)
+        self.assertEqual(app.session_state["fase"], "especificacion")
+        self.assertEqual(app.session_state["historia_activa"], "HU-01")
+        self.assertEqual(responder.call_args.args[2], "especificacion")
+        self.assertEqual(responder.call_args.kwargs["historia"].identificador, "HU-01")
+        self.assertFalse(app.session_state["documento_tecnico_pendiente"])
+        self.assertEqual(app.selectbox(key="historia_seleccionada").value, "HU-01")
+        self.assertNotIn("Vamos con la historia seleccionada",
+                         app.session_state["preferencias_tecnicas"])
+        boton(app, "Volver a definición técnica").click().run()
+        self.assertEqual(app.session_state["fase"], "tecnico")
+        boton(app, "Preparar especificación").click().run()
+        self.assertEqual(app.session_state["historia_activa"], "HU-01")
+        self.assertTrue(any(m.value == "Vamos con la historia seleccionada" for m in app.markdown))
+        app.selectbox(key="historia_seleccionada").set_value(None).run()
+        self.assertEqual(app.session_state["fase"], "tecnico")
+        self.assertIsNone(app.session_state["historia_activa"])
+        app.selectbox(key="historia_seleccionada").set_value("HU-01").run()
+        self.assertTrue(any(m.value == "Vamos con la historia seleccionada" for m in app.markdown))
+
     def test_flujo_por_historia_fallo_y_recuperacion(self):
         app = cargar_app()
         self.assertTrue(boton(app, "Generar especificación").disabled)
         app.selectbox(key="historia_seleccionada").set_value("HU-01").run()
-        boton(app, "Preparar especificación").click().run()
         self.assertEqual(app.session_state["fase"], "especificacion")
         self.assertTrue(boton(app, "Generar especificación").disabled)
 
@@ -196,8 +222,8 @@ class SesionEspecificacionTests(unittest.TestCase):
         self.assertTrue(app.session_state["especificaciones"]["HU-01"]["pendiente"])
 
         app.selectbox(key="historia_seleccionada").set_value("HU-03").run()
-        self.assertEqual(app.session_state["fase"], "tecnico")
-        boton(app, "Preparar especificación").click().run()
+        self.assertEqual(app.session_state["fase"], "especificacion")
+        self.assertEqual(app.session_state["historia_activa"], "HU-03")
         self.assertTrue(boton(app, "Generar especificación").disabled)
         with patch("cadenas.responder_conversacion", return_value="Pregunta de HU-03") as responder:
             app.chat_input[0].set_value("Avisar de desconexiones").run()
@@ -223,6 +249,9 @@ class SesionEspecificacionTests(unittest.TestCase):
             boton(nuevo, "Cargar proyecto").click().run()
         self.assertFalse(nuevo.exception, nuevo.exception)
         self.assertEqual(nuevo.selectbox(key="historia_seleccionada").value, "HU-01")
+        self.assertEqual(nuevo.session_state["fase"], "especificacion")
+        self.assertEqual(nuevo.session_state["historia_activa"], "HU-01")
+        self.assertTrue(any(m.value == "Mostrar siempre el contador" for m in nuevo.markdown))
         self.assertEqual(set(nuevo.session_state["especificaciones"]), {"HU-01", "HU-03"})
         self.assertEqual(nuevo.session_state["especificaciones"]["HU-01"]["archivo"], archivo)
         self.assertEqual(nuevo.session_state["especificaciones"]["HU-03"]["archivo"],
@@ -232,7 +261,6 @@ class SesionEspecificacionTests(unittest.TestCase):
             for m in nuevo.session_state["mensajes"]
         ))
         nuevo.selectbox(key="historia_seleccionada").set_value("HU-03").run()
-        boton(nuevo, "Preparar especificación").click().run()
         self.assertTrue(any(m.value == "Avisar de desconexiones" for m in nuevo.markdown))
         self.assertFalse(any(m.value == "Mostrar siempre el contador" for m in nuevo.markdown))
         previo = nuevo.session_state["proyecto_id"]

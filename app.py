@@ -163,7 +163,8 @@ def aplicar_proyecto(proyecto: ProyectoCargado) -> None:
         )
         aviso = (
             "He cargado el PRD y el documento técnico. Elige una historia de usuario "
-            "en el panel de resultados o continúa aquí si quieres revisar la propuesta técnica."
+            "en el panel de resultados para comenzar su entrevista, o continúa aquí "
+            "si quieres revisar la propuesta técnica."
         )
     estado.mensajes = [{"rol": "assistant", "contenido": aviso, "fase": "tecnico"}]
     if proyecto.especificaciones and tecnico is not None:
@@ -189,17 +190,38 @@ def aplicar_proyecto(proyecto: ProyectoCargado) -> None:
         historias = ", ".join(proyecto.especificaciones)
         estado.mensajes[0]["contenido"] = (
             f"He cargado el PRD, el documento técnico y las especificaciones de {historias}. "
-            "Selecciona una historia y prepara su especificación para continuar la entrevista."
+            "Puedes continuar la entrevista o seleccionar otra historia."
         )
+        preparar_historia(historia_id)
     estado.mensaje_exito = "Proyecto cargado y validado desde Markdown."
 
 
-def cambiar_historia() -> None:
-    st.session_state.historia_consultada = st.session_state.historia_seleccionada
-    if (
-        st.session_state.fase == "especificacion"
-        and st.session_state.historia_activa != st.session_state.historia_seleccionada
+def preparar_historia(identificador: str) -> None:
+    st.session_state.fase = "especificacion"
+    st.session_state.historia_activa = identificador
+    st.session_state.error = None
+    if not any(
+        mensaje["fase"] == "especificacion"
+        and mensaje.get("historia") == identificador
+        for mensaje in st.session_state.mensajes
     ):
+        st.session_state.mensajes.append({
+            "rol": "assistant",
+            "contenido": (
+                f"Vamos a concretar la historia {identificador}. "
+                "¿Qué debe incluir y qué debería quedar fuera de su alcance?"
+            ),
+            "fase": "especificacion",
+            "historia": identificador,
+        })
+
+
+def cambiar_historia() -> None:
+    seleccionada = st.session_state.historia_seleccionada
+    st.session_state.historia_consultada = seleccionada
+    if seleccionada is not None:
+        preparar_historia(seleccionada)
+    elif st.session_state.fase == "especificacion":
         st.session_state.fase = "tecnico"
         st.session_state.historia_activa = None
 
@@ -854,6 +876,13 @@ with col_documentos:
         st.session_state.historia_consultada = elegida
         if elegida is not None:
             historia = historias[elegida]
+            if (
+                st.session_state.fase != "especificacion"
+                or st.session_state.historia_activa != elegida
+            ):
+                if st.button("Preparar especificación", use_container_width=True):
+                    preparar_historia(elegida)
+                    st.rerun()
             st.markdown(
                 f"**Caso de uso:** {historia.caso_uso_asociado}\n\n{historia.enunciado}"
             )
@@ -861,25 +890,6 @@ with col_documentos:
                 "**Criterios de aceptación:**\n\n"
                 + "\n".join(f"- {criterio}" for criterio in historia.criterios_aceptacion)
             )
-            if st.button("Preparar especificación", use_container_width=True):
-                st.session_state.fase = "especificacion"
-                st.session_state.historia_activa = elegida
-                st.session_state.error = None
-                if not any(
-                    mensaje["fase"] == "especificacion"
-                    and mensaje.get("historia") == elegida
-                    for mensaje in st.session_state.mensajes
-                ):
-                    st.session_state.mensajes.append({
-                        "rol": "assistant",
-                        "contenido": (
-                            f"Vamos a concretar la historia {elegida}. "
-                            "¿Qué debe incluir y qué debería quedar fuera de su alcance?"
-                        ),
-                        "fase": "especificacion",
-                        "historia": elegida,
-                    })
-                st.rerun()
     else:
         st.caption(
             "Disponible cuando haya un PRD y un documento técnico vigentes, "
