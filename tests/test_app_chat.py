@@ -1,5 +1,6 @@
 import logging
 from pathlib import Path
+from threading import Event
 import unittest
 from unittest.mock import Mock, patch
 
@@ -7,6 +8,7 @@ from langchain_core.messages import AIMessage
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_google_genai.chat_models import GoogleAuthenticationError
 import streamlit as st
+from streamlit.runtime.scriptrunner_utils.script_run_context import ScriptRunContext
 from streamlit.testing.v1 import AppTest
 
 # AppTest asigna session_state fuera de una ejecuci?n y Streamlit avisa en cada asignaci?n.
@@ -21,13 +23,41 @@ class ConversacionAppTest(unittest.TestCase):
         app.session_state["api_key"] = "test-key-not-real"
         app.run(timeout=120)
         capturas = []
+        rutas = {}
+        indicador_visible = Event()
+        encolar_original = ScriptRunContext.enqueue
+
+        def encolar(contexto, evento):
+            if evento.WhichOneof("type") == "delta":
+                delta = evento.delta
+                tipo = delta.WhichOneof("type")
+                if tipo == "new_element":
+                    elemento = delta.new_element
+                    if elemento.WhichOneof("type") == "chat_input":
+                        rutas["entrada"] = tuple(evento.metadata.delta_path)
+                    elif elemento.WhichOneof("type") == "markdown" and elemento.markdown.body == "Mensaje de prueba":
+                        rutas["mensaje"] = tuple(evento.metadata.delta_path)
+                    elif elemento.WhichOneof("type") == "spinner":
+                        rutas["indicador"] = tuple(evento.metadata.delta_path)
+                        indicador_visible.set()
+                elif tipo == "new_transient" and any(
+                    elemento.WhichOneof("type") == "spinner"
+                    for elemento in delta.new_transient.elements
+                ):
+                    rutas["indicador"] = tuple(evento.metadata.delta_path)
+                    indicador_visible.set()
+            return encolar_original(contexto, evento)
 
         with (
             patch.object(st, "chat_message", wraps=st.chat_message) as burbuja,
             patch.object(st, "markdown", wraps=st.markdown) as markdown,
+            patch.object(ScriptRunContext, "enqueue", encolar),
         ):
             def responder(*args, **kwargs):
-                capturas.append((list(burbuja.call_args_list), list(markdown.call_args_list)))
+                indicador_visible.wait(5)
+                capturas.append(
+                    (list(burbuja.call_args_list), list(markdown.call_args_list), dict(rutas))
+                )
                 return AIMessage(content="Respuesta simulada")
 
             with patch.object(ChatGoogleGenerativeAI, "invoke", side_effect=responder):
@@ -35,9 +65,12 @@ class ConversacionAppTest(unittest.TestCase):
 
         self.assertFalse(app.exception, app.exception)
         self.assertEqual(len(capturas), 1)
-        burbujas, textos = capturas[0]
+        burbujas, textos, rutas_espera = capturas[0]
         self.assertEqual(burbujas[-1].args[0], "user")
         self.assertEqual(textos[-1].args[0], "Mensaje de prueba")
+        self.assertIn("indicador", rutas_espera)
+        self.assertLess(rutas_espera["mensaje"], rutas_espera["indicador"])
+        self.assertLess(rutas_espera["indicador"], rutas_espera["entrada"])
         self.assertEqual(
             [m["contenido"] for m in app.session_state["mensajes"][-2:]],
             ["Mensaje de prueba", "Respuesta simulada"],

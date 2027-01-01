@@ -544,6 +544,7 @@ with col_conversacion:
         with st.chat_message(mensaje["rol"]):
             st.markdown(mensaje["contenido"])
 
+    zona_mensaje_actual = st.container()
     placeholder_chat = (
         "Describe el producto que quieres crear o responde a la pregunta..."
         if st.session_state.fase == "producto"
@@ -553,7 +554,7 @@ with col_conversacion:
     if mensaje_nuevo is not None:
         mensaje = mensaje_nuevo.strip()
         if not mensaje:
-            st.warning("Escribe un mensaje antes de enviarlo.")
+            zona_mensaje_actual.warning("Escribe un mensaje antes de enviarlo.")
         elif llm is not None:
             st.session_state.error = None
             st.session_state.mensaje_exito = None
@@ -574,10 +575,11 @@ with col_conversacion:
             )
             entrada = {"rol": "user", "contenido": mensaje, "fase": fase}
             st.session_state.mensajes.append(entrada)
-            with st.chat_message("user"):
-                st.markdown(mensaje)
+            with zona_mensaje_actual:
+                with st.chat_message("user"):
+                    st.markdown(mensaje)
             try:
-                with st.spinner("SpecLab está preparando una respuesta..."):
+                with zona_mensaje_actual, st.spinner("SpecLab está preparando una respuesta..."):
                     turno = responder_conversacion(
                         mensaje,
                         historial,
@@ -637,7 +639,7 @@ with col_conversacion:
                     )
             st.rerun()
         else:
-            st.error("Configura una API key válida antes de enviar mensajes.")
+            zona_mensaje_actual.error("Configura una API key válida antes de enviar mensajes.")
 
 with col_documentos:
     st.subheader("Historia de usuario")
