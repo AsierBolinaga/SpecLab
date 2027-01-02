@@ -1,13 +1,14 @@
 from langchain_core.messages import BaseMessage
 from langchain_google_genai import ChatGoogleGenerativeAI
 
-from esquemas import BorradorEspecificacion, BorradorPlan, DocumentoTecnico, Especificacion, Plan, PRD, TurnoTecnico
+from esquemas import BorradorEspecificacion, BorradorPlan, DecisionesPlan, DecisionTecnica, DocumentoTecnico, Especificacion, Plan, PRD, TurnoTecnico
 from exportadores import prd_a_markdown
 from prompts import (
     CONVERSACION_PRODUCTO_PROMPT,
     CONVERSACION_ESPECIFICACION_PROMPT,
     CONVERSACION_PLAN_PROMPT,
     CONVERSACION_TECNICA_PROMPT,
+    DECISIONES_PLAN_PROMPT,
     DOCUMENTO_TECNICO_PROMPT,
     ESPECIFICACION_PROMPT,
     PLAN_PROMPT,
@@ -99,6 +100,18 @@ def generar_documento_tecnico(
     documento = DocumentoTecnico.model_validate(resultado)
     validar_tecnico(documento, fuentes_disponibles)
     return documento
+
+
+def extraer_decisiones_plan(
+    tecnico_markdown: str, especificacion_markdown: str,
+    historial: list[BaseMessage], llm: ChatGoogleGenerativeAI,
+) -> list[DecisionTecnica]:
+    cadena = DECISIONES_PLAN_PROMPT | llm.with_structured_output(DecisionesPlan)
+    resultado = cadena.invoke({
+        "tecnico": tecnico_markdown, "especificacion": especificacion_markdown,
+        "historial": historial,
+    })
+    return DecisionesPlan.model_validate(resultado).decisiones
 
 
 def generar_especificacion(

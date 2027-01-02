@@ -171,7 +171,7 @@ class ValidacionTests(unittest.TestCase):
     def test_tecnico_permite_cero_decisiones_pendientes(self):
         doc = propuesta()
         validar_tecnico(doc, ["web.md"])
-        with self.assertRaisesRegex(ErrorDocumento, "fuentes recuperadas"):
+        with self.assertRaisesRegex(ErrorDocumento, "motivo_sin_fuentes"):
             validar_tecnico(doc.model_copy(update={"fuentes": []}), ["web.md"])
         doc.tecnologias[0].justificacion = "   "
         with self.assertRaisesRegex(ErrorDocumento, "justificacion"):
@@ -558,7 +558,7 @@ class SesionTests(unittest.TestCase):
         app = cargar_app()
         app.session_state["historias_csv"] = "CSV original"
         app.session_state["documento_tecnico_markdown"] = "Técnico original"
-        app.session_state["documento_tecnico"] = "Anterior"
+        app.session_state["documento_tecnico"] = propuesta()
         malo = ejemplo()
         malo.historias_usuario.pop(1)
         malo.historias_usuario[-1].identificador = "HU-02"
@@ -600,7 +600,7 @@ class SesionTests(unittest.TestCase):
     def test_cancelar_edicion_restaura_estado(self):
         app = cargar_app()
         originales = list(app.session_state["mensajes"])
-        app.session_state["documento_tecnico"] = "Anterior"
+        app.session_state["documento_tecnico"] = propuesta()
         with patch("cadenas.responder_conversacion", return_value="Recibido"):
             boton(app, "Modificar PRD").click().run()
             app.chat_input[0].set_value("Borrar la segunda historia").run()

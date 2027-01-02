@@ -22,11 +22,11 @@ La aplicación está disponible en [ab-speclab.streamlit.app](https://ab-speclab
 3. Pulsa **Generar PRD** cuando esté disponible.
 4. Si necesitas corregirlo, pulsa **Modificar PRD**, explica el cambio en el chat y vuelve a generar el PRD. La versión anterior permanece disponible hasta que se genere otra válida. **Cancelar edición del PRD** descarta los turnos de esa edición y recupera el estado previo.
 5. Añade las preferencias técnicas en la conversación. Revisa **Decisiones técnicas vigentes** y corrige en el chat las interpretaciones que lo necesiten.
-6. Pulsa **Generar documento técnico**. Si falta el índice, se preparará automáticamente: la creación de embeddings puede tardar y consumir cuota de Google. Revisa las fuentes y despliega las secciones que quieras consultar. Los botones de descarga están antes de las previsualizaciones.
+6. Pulsa **Generar documento técnico**. Si falta el índice, se preparará automáticamente: la creación de embeddings puede tardar y consumir cuota de Google. Revisa las fuentes y despliega las secciones que quieras consultar. Si el modelo no cita ninguna fuente, se muestra una advertencia con el motivo indicado por el modelo, también en el Markdown. Los botones de descarga están antes de las previsualizaciones.
 7. Para exportar las historias, pulsa **Generar CSV de historias** y después descarga el archivo desde el panel de resultados.
 8. Con el PRD y el documento técnico vigentes, elige una historia: se abrirá automáticamente su entrevista. Responde a las preguntas del chat, incluidos los casos límite, y pulsa **Generar especificación**. Si no se concretan casos límite, el documento los indica como pendientes y la aplicación muestra una advertencia.
 9. Para trabajar con otra historia, selecciónala. Cada historia conserva su propia entrevista y su última especificación válida durante la sesión. Para revisar el documento técnico, usa **Volver a definición técnica**; para regresar a la historia seleccionada, pulsa **Preparar especificación**.
-10. Con una especificación vigente, pulsa **Preparar plan**, aclara las decisiones de implementación y pulsa **Generar plan**. SpecLab utiliza la entrevista de esa historia para recuperar fragmentos del corpus. Revisa el plan y sus fuentes antes de descargarlo. Si el modelo no cita ninguna fuente, se muestra una advertencia con el motivo indicado por el modelo, también en el Markdown: revisa los fragmentos y las cuestiones pendientes. Para corregirlo, continúa su entrevista y vuelve a generarlo.
+10. Con una especificación vigente, pulsa **Preparar plan**, aclara las decisiones de implementación y pulsa **Generar plan**. Antes de buscar en el corpus, SpecLab interpreta las decisiones vigentes de esa historia mediante una llamada adicional al modelo. Revisa la interpretación mostrada junto al plan: puede equivocarse y, si es necesario, puedes corregirla en la entrevista y volver a generar. Revisa también el plan y sus fuentes antes de descargarlo. Si el modelo no cita ninguna fuente, se muestra una advertencia con el motivo indicado por el modelo, también en el Markdown.
 
 Si falla una intervención en las entrevistas de producto, técnica, especificación o plan, debes **reintentar el mensaje** o **descartarlo** antes de generar el documento correspondiente. Un mensaje descartado no se incluye en el documento.
 
@@ -58,7 +58,7 @@ El plan también necesita revisión cuando cambia su entrevista, la especificaci
 
 El ZIP contiene esas mismas últimas versiones descargables, no los cambios pendientes ni las conversaciones posteriores. No incluye la API key. Al importarlo se comprueban todos sus documentos y, si alguno falla, no se sustituye la sesión. El límite es de 1.000 archivos y 50 MiB, tanto para el ZIP como para su contenido descomprimido.
 
-La API key se usa para las llamadas a Gemini y a su modelo de embeddings. La consulta de embeddings del plan incluye las respuestas válidas de su entrevista y las preguntas asociadas. No incluyas la clave en el código, en la documentación ni en Git.
+La API key se usa para las llamadas a Gemini y a su modelo de embeddings. Para preparar la búsqueda del plan, se envían a Gemini el documento técnico, la especificación y la entrevista válida; la consulta de embeddings incluye la interpretación de las decisiones, además de datos de la especificación. No incluyas la clave en el código, en la documentación ni en Git.
 
 ## Ejecutar localmente
 
@@ -78,6 +78,8 @@ Para ejecutar las pruebas locales, instala `requirements-dev.txt` en lugar de `r
 ## Propuesta técnica
 
 Al generar la propuesta técnica o el plan de una historia, SpecLab consulta las fichas de referencia y muestra las fuentes utilizadas. Si todavía no hay un índice preparado, la aplicación lo crea automáticamente; esta operación puede tardar y consumir cuota de Google. Si cambias las fichas y quieres reflejarlo en el índice existente, reconstrúyelo con `python indexador.py`.
+
+El corpus incluye fichas sobre ESP32 y BLE, placas de evaluación, firmware, aplicaciones y videojuegos, además de las tecnologías web y de backend. La [guía de esquemas](documentacion/Esquemas_SpecLab.md) complementa las fichas de placas y no se indexa. La búsqueda intenta seleccionar los fragmentos pertinentes, pero puede recuperar otros menos útiles; revisa siempre las fuentes y confirma la placa y su revisión antes de fijar conexiones.
 
 ## Importar historias en Jira
 

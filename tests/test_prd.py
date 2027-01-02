@@ -13,6 +13,7 @@ from streamlit.testing.v1 import AppTest
 from cadenas import generar_prd
 from esquemas import PRD
 from exportadores import historias_a_csv, prd_a_markdown
+from test_documento_tecnico import crear_documento_tecnico
 
 # AppTest asigna session_state fuera de una ejecuci?n y Streamlit avisa en cada asignaci?n.
 logging.getLogger("streamlit.runtime.scriptrunner_utils.script_run_context").addFilter(
@@ -222,7 +223,7 @@ class PRDTests(unittest.TestCase):
             app.session_state["prd"] = prd_anterior
             app.session_state["prd_markdown"] = "# PRD anterior\n"
             app.session_state["historias_csv"] = "CSV anterior"
-            app.session_state["documento_tecnico"] = "documento anterior"
+            app.session_state["documento_tecnico"] = crear_documento_tecnico()
             app.session_state["documento_tecnico_markdown"] = "# Técnico anterior\n"
             app.session_state["preferencias_tecnicas"] = ["Preferencia técnica"]
             app.session_state["mensajes"].extend(

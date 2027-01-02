@@ -6,7 +6,7 @@ from langchain_core.documents import Document
 from langchain_google_genai import GoogleGenerativeAIEmbeddings
 
 from config import CHROMA_DB_PATH, COLLECTION_NAME, EMBEDDING_MODEL
-from esquemas import DocumentoTecnico, Especificacion, PRD
+from esquemas import DecisionTecnica, Especificacion, PRD
 
 
 def construir_consulta_tecnica(prd: PRD, preferencias: list[str]) -> str:
@@ -24,26 +24,18 @@ def construir_consulta_tecnica(prd: PRD, preferencias: list[str]) -> str:
 
 
 def construir_consulta_plan(
-    especificacion: Especificacion, tecnico: DocumentoTecnico, mensajes: list[dict],
+    especificacion: Especificacion, decisiones: list[DecisionTecnica],
 ) -> str:
     secciones = [
         "Documentación técnica para implementar y verificar esta historia.",
         f"Historia: {especificacion.historia.titulo}. {especificacion.historia.enunciado}",
         f"Alcance: {especificacion.alcance}",
         "Requisitos: " + "; ".join(r.descripcion for r in especificacion.requisitos_funcionales),
-        "Tecnologías y estado: " + "; ".join(
-            f"{t.nombre} ({t.estado}): {t.funcion}" for t in tecnico.tecnologias
+        "Decisiones vigentes y pendientes: " + "; ".join(
+            f"{d.tema} ({d.estado}): {d.detalle}"
+            for d in decisiones if d.estado != "descartada"
         ),
     ]
-    pregunta = ""
-    for mensaje in mensajes:
-        if mensaje["rol"] == "assistant":
-            pregunta = mensaje["contenido"]
-        elif mensaje["rol"] == "user":
-            if pregunta:
-                secciones.append("Intervención anterior del asistente: " + pregunta)
-            secciones.append("Respuesta del usuario: " + mensaje["contenido"])
-            pregunta = ""
     return "\n".join(secciones)
 
 

@@ -50,6 +50,7 @@ class DocumentoTecnico(BaseModel):
     reglas_desarrollo: list[str]
     fuentes: list[FuenteTecnica]
     decisiones_pendientes: list[str]
+    motivo_sin_fuentes: str = ""
 
 
 class Especificacion(BaseModel):
@@ -139,4 +140,17 @@ class TurnoTecnico(BaseModel):
         temas = [normalizar_tema(c.tema) for c in self.cambios]
         if len(temas) != len(set(temas)):
             raise ValueError("Hay dos decisiones sobre un mismo tema en el turno.")
+        return self
+
+
+class DecisionesPlan(BaseModel):
+    """Interpretación de las decisiones actuales para orientar la recuperación."""
+
+    decisiones: list[DecisionTecnica]
+
+    @model_validator(mode="after")
+    def temas_unicos(self):
+        temas = [normalizar_tema(c.tema) for c in self.decisiones]
+        if len(temas) != len(set(temas)):
+            raise ValueError("Hay dos decisiones sobre un mismo tema en el plan.")
         return self

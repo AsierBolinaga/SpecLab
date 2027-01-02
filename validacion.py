@@ -143,11 +143,16 @@ def validar_prd(prd: PRD, anterior: PRD | None = None, reservados=()) -> None:
 
 
 def validar_tecnico(documento: DocumentoTecnico, fuentes: list[str]) -> None:
+    _comprobar_campos(
+        documento.model_dump(exclude={"fuentes", "motivo_sin_fuentes"}), "tecnico"
+    )
     if not documento.fuentes:
-        raise ErrorDocumento("El documento técnico no incluye fuentes recuperadas.")
-    _comprobar_campos(documento.model_dump(), "tecnico")
+        _comprobar_campos(documento.motivo_sin_fuentes, "tecnico.motivo_sin_fuentes")
+    elif documento.motivo_sin_fuentes.strip():
+        raise ErrorDocumento("tecnico.motivo_sin_fuentes debe estar vacío si hay fuentes.")
     disponibles = set(fuentes)
     for indice, cita in enumerate(documento.fuentes, start=1):
+        _comprobar_campos(cita.model_dump(), f"tecnico.fuentes[{indice}]")
         if cita.fuente not in disponibles:
             raise ErrorDocumento(
                 f"tecnico.fuentes[{indice}] contiene referencias que no se recuperaron."
@@ -208,6 +213,8 @@ def validar_plan(plan: Plan, historia: PRD.HistoriaUsuario, fuentes: list[str]) 
         _comprobar_campos(datos[campo], f"plan.{campo}")
     if not plan.fuentes:
         _comprobar_campos(plan.motivo_sin_fuentes, "plan.motivo_sin_fuentes")
+    elif plan.motivo_sin_fuentes.strip():
+        raise ErrorDocumento("plan.motivo_sin_fuentes debe estar vacío si hay fuentes.")
     for campo in ("dependencias", "supuestos_pendientes"):
         for indice, valor in enumerate(datos[campo], start=1):
             _comprobar_campos(valor, f"plan.{campo}[{indice}]")

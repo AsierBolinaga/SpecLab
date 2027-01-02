@@ -132,6 +132,11 @@ def documento_tecnico_a_markdown(documento: DocumentoTecnico) -> str:
                 f"- **{fuente.fuente}:** {fuente.uso}",
             ]
         )
+    if not documento.fuentes:
+        lineas.append(
+            "**Advertencia:** El documento técnico no cita fuentes recuperadas. "
+            f"Motivo indicado por el modelo: {documento.motivo_sin_fuentes}"
+        )
 
     lineas.extend(["", "## Decisiones pendientes", ""])
     lineas.extend(f"- {decision}" for decision in documento.decisiones_pendientes)

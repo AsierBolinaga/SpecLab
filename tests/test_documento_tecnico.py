@@ -12,6 +12,7 @@ from cadenas import generar_documento_tecnico
 from esquemas import DocumentoTecnico, PRD
 from exportadores import documento_tecnico_a_markdown
 from rag import construir_consulta_tecnica, formatear_contexto_recuperado
+from validacion import ErrorDocumento, validar_tecnico
 
 # AppTest asigna session_state fuera de una ejecuci?n y Streamlit avisa en cada asignaci?n.
 logging.getLogger("streamlit.runtime.scriptrunner_utils.script_run_context").addFilter(
@@ -54,6 +55,24 @@ def crear_documento_tecnico(fuente: str = FUENTE) -> DocumentoTecnico:
 
 
 class DocumentoTecnicoTests(unittest.TestCase):
+    def test_sin_fuentes_exige_motivo_y_lo_muestra(self) -> None:
+        documento = crear_documento_tecnico().model_copy(update={
+            "fuentes": [], "motivo_sin_fuentes": "Los fragmentos no son pertinentes.",
+        })
+        validar_tecnico(documento, [FUENTE])
+        self.assertIn("Los fragmentos no son pertinentes.", documento_tecnico_a_markdown(documento))
+        modelo = Mock()
+        modelo.with_structured_output.return_value = RunnableLambda(lambda _: documento)
+        generado = generar_documento_tecnico("PRD", "Preferencias", "Contexto", [FUENTE], modelo)
+        self.assertEqual(generado.motivo_sin_fuentes, documento.motivo_sin_fuentes)
+        with self.assertRaisesRegex(ErrorDocumento, "motivo"):
+            validar_tecnico(documento.model_copy(update={"motivo_sin_fuentes": ""}), [FUENTE])
+        contradictorio = crear_documento_tecnico().model_copy(update={
+            "motivo_sin_fuentes": "No hay fuentes.",
+        })
+        with self.assertRaisesRegex(ErrorDocumento, "motivo"):
+            validar_tecnico(contradictorio, [FUENTE])
+
     def test_consulta_y_contexto_incluyen_producto_preferencias_y_fuente(self) -> None:
         consulta = construir_consulta_tecnica(
             crear_prd(),

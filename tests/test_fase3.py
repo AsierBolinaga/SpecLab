@@ -10,12 +10,12 @@ from langchain_core.messages import HumanMessage
 from langchain_core.runnables import RunnableLambda
 from streamlit.testing.v1 import AppTest
 
-from cadenas import generar_plan
-from esquemas import BorradorPlan, Plan
+from cadenas import extraer_decisiones_plan, generar_plan
+from esquemas import BorradorPlan, DecisionesPlan, DecisionTecnica, Plan
 from exportadores import nombre_archivo_plan, plan_a_markdown
 from persistencia import (
     ErrorCarga, cargar_proyecto, cargar_proyecto_zip, exportar_especificacion,
-    exportar_plan, exportar_proyecto_zip,
+    exportar_plan, exportar_proyecto_zip, exportar_tecnico, huella_tecnico,
 )
 from test_fase1 import PROYECTO, RUTA_APP, archivos, boton, prd_ejemplo, tecnico_ejemplo
 from test_fase2 import especificacion
@@ -54,6 +54,62 @@ def archivos_historia(historia=None):
 
 
 class PlanTests(unittest.TestCase):
+    def test_tecnico_anterior_conserva_huella_y_compatibilidad_con_especificacion(self):
+        import hashlib
+        import json
+        tecnico = tecnico_ejemplo()
+        original = json.dumps(
+            tecnico.model_dump(mode="json", exclude={"motivo_sin_fuentes"}),
+            ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+        )
+        self.assertEqual(huella_tecnico(tecnico),
+                         "sha256:" + hashlib.sha256(original.encode("utf-8")).hexdigest())
+        prd, texto_tecnico = archivos()
+        antiguo = texto_tecnico.replace(',\n    "motivo_sin_fuentes": ""', "", 1)
+        self.assertNotEqual(antiguo, texto_tecnico)
+        _, spec, plan_texto = archivos_historia()
+        self.assertIn("HU-01", cargar_proyecto(prd, antiguo, [spec], [plan_texto]).planes)
+
+    def test_tecnico_sin_fuentes_viaja_con_especificacion_y_zip(self):
+        tecnico = tecnico_ejemplo().model_copy(update={
+            "fuentes": [], "motivo_sin_fuentes": "Ningún fragmento es aplicable.",
+        })
+        prd = prd_ejemplo()
+        texto_prd, _ = archivos()
+        texto_tecnico = exportar_tecnico(tecnico, PROYECTO, prd, {}, [], fragmentos())
+        spec = especificacion()
+        texto_spec = exportar_especificacion(spec, PROYECTO, prd, tecnico, [])
+        paquete = exportar_proyecto_zip(texto_prd, texto_tecnico, {"HU-01": texto_spec})
+        recuperado = cargar_proyecto_zip(paquete)
+        self.assertIsNotNone(recuperado.tecnico)
+        if recuperado.tecnico is not None:
+            self.assertEqual(recuperado.tecnico.documento.motivo_sin_fuentes,
+                             "Ningún fragmento es aplicable.")
+        self.assertIn("HU-01", recuperado.especificaciones)
+
+    def test_interpretacion_estructurada_conserva_contexto_y_rechaza_temas_duplicados(self):
+        from unittest.mock import Mock
+        modelo = Mock()
+        entradas = []
+        decision = DecisionTecnica(tema="Frontend", estado="confirmada", detalle="Vue")
+
+        def interpretar(entrada):
+            entradas.append(entrada.to_messages())
+            return DecisionesPlan(decisiones=[decision])
+
+        modelo.with_structured_output.return_value = RunnableLambda(interpretar)
+        resultado = extraer_decisiones_plan(
+            "Antes React", "Historia", [HumanMessage(content="Ahora Vue")], modelo,
+        )
+        self.assertEqual(resultado, [decision])
+        contenido = "\n".join(str(m.content) for m in entradas[0])
+        self.assertIn("Antes React", contenido)
+        self.assertIn("Ahora Vue", contenido)
+        with self.assertRaisesRegex(ValueError, "mismo tema"):
+            DecisionesPlan(decisiones=[
+                decision, decision.model_copy(update={"tema": "FRONTEND"}),
+            ])
+
     def test_sin_fuentes_exige_motivo_y_lo_preserva_al_reimportar(self):
         sin_fuentes = plan().model_copy(update={
             "fuentes": [], "motivo_sin_fuentes": "Los fragmentos no tratan useState.",
@@ -83,6 +139,11 @@ class PlanTests(unittest.TestCase):
             invalido = plan().model_copy(update={"fuentes": [cita]})
             with self.subTest(campo=campo), self.assertRaisesRegex(ErrorDocumento, campo):
                 validar_plan(invalido, invalido.historia, ["web-bluetooth.md"])
+
+    def test_fuentes_y_motivo_de_ausencia_son_incompatibles(self):
+        contradictorio = plan().model_copy(update={"motivo_sin_fuentes": "No existen fuentes."})
+        with self.assertRaisesRegex(ErrorDocumento, "motivo"):
+            validar_plan(contradictorio, contradictorio.historia, ["web-bluetooth.md"])
 
     def test_plan_anterior_sin_campo_nuevo_sigue_siendo_importable(self):
         _, spec, texto = archivos_historia()
@@ -170,6 +231,65 @@ class SesionPlanTests(unittest.TestCase):
         app.run()
         return app, spec
 
+    def test_aviso_tecnico_sin_fuentes_al_importar(self):
+        tecnico = tecnico_ejemplo().model_copy(update={
+            "fuentes": [], "motivo_sin_fuentes": "No hay fragmentos pertinentes.",
+        })
+        prd, _ = archivos()
+        texto = exportar_tecnico(tecnico, PROYECTO, prd_ejemplo(), {}, [], fragmentos())
+        app = AppTest.from_file(str(RUTA_APP), default_timeout=90).run()
+        app.file_uploader(key="subida_prd").set_value(("prd.md", prd.encode(), "text/markdown")).run()
+        app.file_uploader(key="subida_tecnico").set_value(("tecnico.md", texto.encode(), "text/markdown")).run()
+        boton(app, "Cargar proyecto").click().run()
+        self.assertTrue(any("documento técnico no cita fuentes" in w.value.lower()
+                            and "No hay fragmentos pertinentes." in w.value for w in app.warning))
+        self.assertFalse(app.exception, app.exception)
+
+    def test_rag_usa_decisiones_vigentes_tras_correccion(self):
+        app, _ = self.cargar_con_spec()
+        boton(app, "Preparar plan").click().run()
+        with patch("cadenas.responder_conversacion", return_value="Entendido"):
+            app.chat_input[0].set_value("Utilizaremos React con JSX y useState").run()
+            app.chat_input[0].set_value("Cambio de decisión: Vue con Composition API").run()
+        vigente = [DecisionTecnica(tema="Frontend", estado="confirmada",
+                                   detalle="Vue con Composition API")]
+        with (
+            patch("cadenas.extraer_decisiones_plan", return_value=vigente) as extraer,
+            patch("indexador.asegurar_indice", return_value=False),
+            patch("rag.recuperar_documentos", return_value=[
+                Document(page_content="Vue", metadata={"source": "web-bluetooth.md", "chunk_index": 2}),
+            ]) as buscar,
+            patch("cadenas.generar_plan", return_value=plan()),
+        ):
+            boton(app, "Generar plan").click().run()
+        consulta = buscar.call_args.args[0]
+        self.assertIn("Vue", consulta)
+        self.assertIn("Composition API", consulta)
+        self.assertNotIn("React", consulta)
+        self.assertNotIn("useState", consulta)
+        self.assertIn("React", str(extraer.call_args))
+        self.assertIn("Vue", str(extraer.call_args))
+        datos = app.session_state["planes"]["HU-01"]
+        self.assertEqual(datos["decisiones_rag"].decisiones, vigente)
+        paquete = exportar_proyecto_zip(
+            app.session_state["prd_archivo"], app.session_state["documento_tecnico_archivo"],
+            {"HU-01": app.session_state["especificaciones"]["HU-01"]["archivo"]},
+            planes={"HU-01": datos["archivo"]},
+        )
+        recuperadas = cargar_proyecto_zip(paquete).planes["HU-01"].decisiones_rag
+        self.assertIsNotNone(recuperadas)
+        if recuperadas is not None:
+            self.assertEqual(recuperadas.decisiones, vigente)
+        otro = AppTest.from_file(str(RUTA_APP), default_timeout=90).run()
+        otro.radio[0].set_value("ZIP").run()
+        otro.file_uploader(key="subida_zip").set_value(("proyecto.zip", paquete, "application/zip")).run()
+        boton(otro, "Cargar proyecto").click().run()
+        self.assertEqual(otro.session_state["planes"]["HU-01"]["decisiones_rag"].decisiones,
+                         vigente)
+        self.assertTrue(any("Decisiones interpretadas para la búsqueda" in e.label
+                            for e in otro.expander))
+        self.assertFalse(otro.exception, otro.exception)
+
     def test_consulta_usa_aclaraciones_validas_y_advierte_si_no_hay_fuentes(self):
         app, spec = self.cargar_con_spec()
         boton(app, "Preparar plan").click().run()
@@ -190,6 +310,9 @@ class SesionPlanTests(unittest.TestCase):
         })
         with (
             patch("indexador.asegurar_indice", return_value=False),
+            patch("cadenas.extraer_decisiones_plan", return_value=[
+                DecisionTecnica(tema="Frontend", estado="confirmada", detalle="React y useState"),
+            ]) as extraer,
             patch("rag.recuperar_documentos", return_value=[
                 Document(page_content="Limitaciones.", metadata={
                     "source": "web-bluetooth.md", "chunk_index": 2,
@@ -202,9 +325,12 @@ class SesionPlanTests(unittest.TestCase):
         self.assertIn(spec.alcance, consulta)
         self.assertIn("React", consulta)
         self.assertIn("useState", consulta)
-        self.assertIn("¿Utilizamos useState?", consulta)
         self.assertNotIn("ESTO DEBE DESCARTARSE", consulta)
         self.assertNotIn("CONTEXTO DE OTRA HISTORIA", consulta)
+        historial = str(extraer.call_args)
+        self.assertIn("¿Utilizamos useState?", historial)
+        self.assertNotIn("ESTO DEBE DESCARTARSE", historial)
+        self.assertNotIn("CONTEXTO DE OTRA HISTORIA", historial)
         self.assertFalse(app.exception, app.exception)
         self.assertTrue(any("no cita fuentes" in w.value.lower() for w in app.warning))
         self.assertIn("No hay documentación relevante de React.",
@@ -239,6 +365,9 @@ class SesionPlanTests(unittest.TestCase):
         })
         with (
             patch("indexador.asegurar_indice", return_value=False),
+            patch("cadenas.extraer_decisiones_plan", return_value=[
+                DecisionTecnica(tema="Conexión", estado="por evaluar", detalle="BLE"),
+            ]),
             patch("rag.recuperar_documentos", return_value=[documento]) as buscar,
             patch("cadenas.generar_plan", return_value=plan()) as generar,
         ):
@@ -251,6 +380,17 @@ class SesionPlanTests(unittest.TestCase):
             app.chat_input[0].set_value("Añadir prueba").run()
         with (
             patch("indexador.asegurar_indice", return_value=False),
+            patch("cadenas.extraer_decisiones_plan", side_effect=RuntimeError("error")),
+            patch("rag.recuperar_documentos") as buscar,
+            self.assertLogs("speclab", level="ERROR"),
+        ):
+            boton(app, "Generar plan").click().run()
+        buscar.assert_not_called()
+        self.assertEqual(app.session_state["planes"]["HU-01"]["archivo"], archivo)
+        self.assertIn("interpretación de las decisiones", app.session_state["error"])
+        with (
+            patch("indexador.asegurar_indice", return_value=False),
+            patch("cadenas.extraer_decisiones_plan", return_value=[]),
             patch("rag.recuperar_documentos", return_value=[]),
             patch("cadenas.generar_plan") as generar,
             self.assertLogs("speclab", level="ERROR"),
@@ -346,6 +486,7 @@ class SesionPlanTests(unittest.TestCase):
         fuente = Document(page_content="Web", metadata={"source": "web-bluetooth.md", "chunk_index": 2})
         with (
             patch("indexador.asegurar_indice", return_value=False),
+            patch("cadenas.extraer_decisiones_plan", return_value=[]),
             patch("rag.recuperar_documentos", return_value=[fuente]),
             patch("cadenas.generar_plan", return_value=plan()),
         ):

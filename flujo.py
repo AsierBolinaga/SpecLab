@@ -20,7 +20,7 @@ import cadenas
 import indexador
 import rag
 from entrevista import contexto_generador, resumir_decisiones
-from esquemas import PRD
+from esquemas import DecisionesPlan, PRD
 from exportadores import documento_tecnico_a_markdown, especificacion_a_markdown, plan_a_markdown, prd_a_markdown
 from persistencia import (
     exportar_especificacion, exportar_plan, exportar_prd, exportar_tecnico,
@@ -397,7 +397,7 @@ def generar_tecnico_sesion(llm, api_key: str, k: int) -> None:
         )
         st.session_state.documento_tecnico_pendiente = False
         st.session_state.mensaje_exito = (
-            "Documento técnico generado y validado con las fuentes recuperadas."
+            "Documento técnico generado y validado."
         )
     st.rerun()
 
@@ -497,11 +497,16 @@ def generar_plan_sesion(llm, historia_activa: PRD.HistoriaUsuario, api_key: str,
     mensajes = mensajes_plan(identificador)
     etapa = "preparación del índice"
     try:
-        with st.spinner("Recuperando fuentes específicas para el plan..."):
+        with st.spinner("Interpretando las decisiones y recuperando fuentes para el plan..."):
             indexador.asegurar_indice(api_key.strip())
+            etapa = "interpretación de las decisiones del plan"
+            decisiones = DecisionesPlan(decisiones=cadenas.extraer_decisiones_plan(
+                st.session_state.documento_tecnico_markdown, especificacion["markdown"],
+                convertir_historial(mensajes), llm,
+            ))
             etapa = "recuperación del corpus"
             consulta = rag.construir_consulta_plan(
-                especificacion["documento"], st.session_state.documento_tecnico, mensajes,
+                especificacion["documento"], decisiones.decisiones,
             )
             documentos = rag.recuperar_documentos(consulta, api_key, k)
             contexto = rag.formatear_contexto_recuperado(documentos)
@@ -523,7 +528,7 @@ def generar_plan_sesion(llm, historia_activa: PRD.HistoriaUsuario, api_key: str,
             archivo = exportar_plan(
                 plan, st.session_state.proyecto_id, st.session_state.prd,
                 st.session_state.documento_tecnico, especificacion["documento"],
-                mensajes, fragmentos,
+                mensajes, fragmentos, decisiones_rag=decisiones,
             )
     except (
         ChatGoogleGenerativeAIError, GoogleAPIError, GoogleContextOverflowError,
@@ -542,7 +547,7 @@ def generar_plan_sesion(llm, historia_activa: PRD.HistoriaUsuario, api_key: str,
             "prd_revision": huella_prd(st.session_state.prd),
             "tecnico_revision": huella_tecnico(st.session_state.documento_tecnico),
             "especificacion_revision": huella_especificacion(especificacion["documento"]),
-            "fuentes_recuperadas": fragmentos, "pendiente": False,
+            "fuentes_recuperadas": fragmentos, "decisiones_rag": decisiones, "pendiente": False,
         }
         st.session_state.mensaje_exito = f"Plan de {identificador} generado y validado."
     st.rerun()

@@ -142,11 +142,13 @@ def aplicar_proyecto(proyecto: ProyectoCargado) -> None:
                 "archivo": exportar_plan(
                     cargado.documento, proyecto.proyecto_id, proyecto.prd,
                     tecnico.documento, especificacion, cargado.mensajes, cargado.fuentes_recuperadas,
+                    decisiones_rag=cargado.decisiones_rag,
                 ),
                 "prd_revision": huella_prd(proyecto.prd),
                 "tecnico_revision": huella_tecnico(tecnico.documento),
                 "especificacion_revision": huella_especificacion(especificacion),
                 "fuentes_recuperadas": cargado.fuentes_recuperadas,
+                "decisiones_rag": cargado.decisiones_rag,
                 "pendiente": False,
             }
         historia_id = next(iter(proyecto.especificaciones))

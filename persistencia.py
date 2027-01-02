@@ -16,7 +16,7 @@ import zlib
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from esquemas import DocumentoTecnico, Especificacion, EstadoDecision, Plan, PRD, normalizar_tema
+from esquemas import DecisionesPlan, DocumentoTecnico, Especificacion, EstadoDecision, Plan, PRD, normalizar_tema
 from exportadores import (
     documento_tecnico_a_markdown,
     especificacion_a_markdown,
@@ -115,6 +115,7 @@ class _DatosPlan(_Cabecera):
     plan: Plan
     mensajes: list[MensajeEspecificacion]
     fuentes_recuperadas: list[FuenteGuardada]
+    decisiones_rag: DecisionesPlan | None = None
 
 
 @dataclass
@@ -137,6 +138,7 @@ class PlanCargado:
     documento: Plan
     mensajes: list[dict]
     fuentes_recuperadas: list[dict]
+    decisiones_rag: DecisionesPlan | None = None
 
 
 @dataclass
@@ -151,9 +153,9 @@ class ProyectoCargado:
     planes: dict[str, PlanCargado] = field(default_factory=dict)
 
 
-def _huella_modelo(modelo: BaseModel) -> str:
+def _huella_modelo(modelo: BaseModel, *, excluir: set[str] | None = None) -> str:
     canonico = json.dumps(
-        modelo.model_dump(mode="json"),
+        modelo.model_dump(mode="json", exclude=excluir),
         ensure_ascii=False,
         sort_keys=True,
         separators=(",", ":"),
@@ -167,7 +169,8 @@ def huella_prd(prd: PRD) -> str:
 
 
 def huella_tecnico(documento: DocumentoTecnico) -> str:
-    return _huella_modelo(documento)
+    excluir = {"motivo_sin_fuentes"} if not documento.motivo_sin_fuentes else None
+    return _huella_modelo(documento, excluir=excluir)
 
 
 def huella_especificacion(especificacion: Especificacion) -> str:
@@ -182,6 +185,8 @@ def _componer(markdown: str, datos: BaseModel) -> str:
         excluir.add("nombre_proyecto")
     if isinstance(datos, _DatosEspecificacion) and not datos.ids_retirados:
         excluir.add("ids_retirados")
+    if isinstance(datos, _DatosPlan) and datos.decisiones_rag is None:
+        excluir.add("decisiones_rag")
     bloque = (
         json.dumps(datos.model_dump(mode="json", exclude=excluir), ensure_ascii=False, indent=2)
         .replace("<", "\\u003c")
@@ -249,12 +254,14 @@ def exportar_especificacion(
 def exportar_plan(
     plan: Plan, proyecto_id: str, prd: PRD, tecnico: DocumentoTecnico,
     especificacion: Especificacion, mensajes: list[dict], fuentes_recuperadas: list[dict],
+    *, decisiones_rag: DecisionesPlan | None = None,
 ) -> str:
     datos = _DatosPlan(
         proyecto=proyecto_id, prd_revision=huella_prd(prd),
         tecnico_revision=huella_tecnico(tecnico),
         especificacion_revision=huella_especificacion(especificacion),
         plan=plan, mensajes=mensajes, fuentes_recuperadas=fuentes_recuperadas,
+        decisiones_rag=decisiones_rag,
     )
     return _componer(plan_a_markdown(plan), datos)
 
@@ -486,6 +493,7 @@ def cargar_proyecto(
             documento=plan.plan,
             mensajes=[mensaje.model_dump() for mensaje in plan.mensajes],
             fuentes_recuperadas=[fuente.model_dump() for fuente in plan.fuentes_recuperadas],
+            decisiones_rag=plan.decisiones_rag,
         )
     return proyecto
 

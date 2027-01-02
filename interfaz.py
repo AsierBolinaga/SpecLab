@@ -323,6 +323,13 @@ def mostrar_resultados(nombre_valido: bool) -> None:
 
     st.divider()
     if st.session_state.documento_tecnico_markdown:
+        if (st.session_state.documento_tecnico is not None
+                and not st.session_state.documento_tecnico.fuentes):
+            st.warning(
+                "El documento técnico no cita fuentes recuperadas. Motivo indicado por el modelo: "
+                f"{st.session_state.documento_tecnico.motivo_sin_fuentes} "
+                "Revisa las decisiones pendientes y los fragmentos recuperados."
+            )
         if st.session_state.documento_tecnico_pendiente:
             st.warning(
                 "Hay cambios pendientes. Este documento es la última "
@@ -367,6 +374,17 @@ def mostrar_resultados(nombre_valido: bool) -> None:
                 "Se muestra la última versión válida; vuelve a generar el plan."
             )
         previsualizar_documento(plan_actual["markdown"])
+        decisiones_rag = plan_actual.get("decisiones_rag")
+        if decisiones_rag is not None:
+            with st.expander("Decisiones interpretadas para la búsqueda del plan"):
+                st.caption(
+                    "Interpretación del modelo: revísala y corrígela en la entrevista si es necesario. "
+                    "Las decisiones descartadas no se incluyen en la búsqueda."
+                )
+                for decision in decisiones_rag.decisiones:
+                    st.text(f"{decision.tema} ({decision.estado}): {decision.detalle}")
+                if not decisiones_rag.decisiones:
+                    st.caption("No se identificaron decisiones.")
         st.subheader("Fuentes recuperadas para el plan")
         for fuente in plan_actual["fuentes_recuperadas"]:
             with st.expander(f"{fuente['source']} · fragmento {fuente['chunk_index']} · plan"):
