@@ -298,8 +298,13 @@ def generar_tareas(
             if al_corregir is not None:
                 al_corregir(error)
             propuesta = borrador.model_dump_json(indent=2) if borrador else "No se pudo interpretar."
+            peticion = (
+                "Devuelve la lista completa, pero más breve."
+                if isinstance(error, RespuestaGeminiIncompletaError)
+                else "Devuelve la lista completa corregida y conserva lo que ya es válido."
+            )
             entrada["correccion"] = [HumanMessage(content=(
                 f"La propuesta anterior no es válida: {error}\n\n"
                 f"Propuesta anterior:\n{propuesta}\n\n"
-                "Devuelve la lista completa corregida y conserva lo que ya es válido."
+                f"{peticion}"
             ))]

@@ -79,6 +79,7 @@ class RespuestasGeminiTareasTests(unittest.TestCase):
             documento = self.generar()
         self.assertEqual(llamada.call_count, 2)
         self.assertEqual(documento, fase4.lista())
+        return str(llamada.call_args)
 
     def modelo_truncado(self):
         incompleta = AIMessage(
@@ -133,7 +134,8 @@ class RespuestasGeminiTareasTests(unittest.TestCase):
         self.comprobar_correccion(respuesta(borrador_cortado()))
 
     def test_max_tokens_con_json_legible_necesita_correccion(self):
-        self.comprobar_correccion(respuesta(borrador_completo(), "MAX_TOKENS"))
+        reintento = self.comprobar_correccion(respuesta(borrador_completo(), "MAX_TOKENS"))
+        self.assertIn("más breve", reintento)
 
     def test_tres_salidas_cortadas_conservan_la_version_publicada(self):
         app = fase4.SesionTareasTests().cargar_con_plan(fase4.archivos_tareas()[2])
