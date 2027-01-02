@@ -355,6 +355,12 @@ def mostrar_resultados(nombre_valido: bool) -> None:
 
     if plan_actual is not None:
         st.divider()
+        if not plan_actual["documento"].fuentes:
+            st.warning(
+                "El plan no cita fuentes recuperadas. Motivo indicado por el modelo: "
+                f"{plan_actual['documento'].motivo_sin_fuentes} "
+                "Revisa las cuestiones pendientes y los fragmentos recuperados."
+            )
         if not plan_vigente(elegida):
             st.warning(
                 "El plan tiene cambios pendientes o sus documentos de partida han cambiado. "

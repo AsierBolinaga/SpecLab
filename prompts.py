@@ -100,7 +100,10 @@ PLAN_PROMPT = ChatPromptTemplate.from_messages([
      "Respeta los requisitos y las decisiones confirmadas; distingue propuestas y pendientes. "
      "No inventes archivos, tecnologías o decisiones confirmadas. Ordena fases por dependencia "
      "y explica cómo verificar los criterios. No generes tareas individuales. Cita en fuentes "
-     "solo rutas exactas recuperadas y explica su uso; si falta información déjala pendiente."),
+     "solo rutas exactas recuperadas y explica su uso. Si ningún fragmento es adecuado, deja "
+     "fuentes vacía, explica por qué en motivo_sin_fuentes y añade a supuestos_pendientes "
+     "las cuestiones técnicas que necesitan documentación o confirmación. No inventes citas "
+     "para rellenar el campo. Si hay fuentes, deja motivo_sin_fuentes vacío."),
     ("human", "PRD:\n{prd}\n\nDocumento técnico:\n{tecnico}\n\n"
      "Especificación:\n{especificacion}\n\nPlan anterior:\n{anterior}\n\n"
      "Fragmentos recuperados:\n{contexto}"),

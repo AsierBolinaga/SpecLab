@@ -204,12 +204,15 @@ def validar_plan(plan: Plan, historia: PRD.HistoriaUsuario, fuentes: list[str]) 
     if plan.historia != historia:
         raise ErrorDocumento("La historia del plan no coincide con la especificación.")
     datos = plan.model_dump()
-    for campo in ("resumen", "contexto_tecnico", "componentes", "fases", "verificacion", "fuentes"):
+    for campo in ("resumen", "contexto_tecnico", "componentes", "fases", "verificacion"):
         _comprobar_campos(datos[campo], f"plan.{campo}")
+    if not plan.fuentes:
+        _comprobar_campos(plan.motivo_sin_fuentes, "plan.motivo_sin_fuentes")
     for campo in ("dependencias", "supuestos_pendientes"):
         for indice, valor in enumerate(datos[campo], start=1):
             _comprobar_campos(valor, f"plan.{campo}[{indice}]")
     for indice, cita in enumerate(plan.fuentes, start=1):
+        _comprobar_campos(cita.model_dump(), f"plan.fuentes[{indice}]")
         if cita.fuente not in fuentes:
             raise ErrorDocumento(f"plan.fuentes[{indice}] cita una fuente no recuperada.")
 

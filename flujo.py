@@ -501,7 +501,7 @@ def generar_plan_sesion(llm, historia_activa: PRD.HistoriaUsuario, api_key: str,
             indexador.asegurar_indice(api_key.strip())
             etapa = "recuperación del corpus"
             consulta = rag.construir_consulta_plan(
-                especificacion["documento"], st.session_state.documento_tecnico
+                especificacion["documento"], st.session_state.documento_tecnico, mensajes,
             )
             documentos = rag.recuperar_documentos(consulta, api_key, k)
             contexto = rag.formatear_contexto_recuperado(documentos)

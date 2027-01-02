@@ -26,7 +26,7 @@ La aplicación está disponible en [ab-speclab.streamlit.app](https://ab-speclab
 7. Para exportar las historias, pulsa **Generar CSV de historias** y después descarga el archivo desde el panel de resultados.
 8. Con el PRD y el documento técnico vigentes, elige una historia: se abrirá automáticamente su entrevista. Responde a las preguntas del chat, incluidos los casos límite, y pulsa **Generar especificación**. Si no se concretan casos límite, el documento los indica como pendientes y la aplicación muestra una advertencia.
 9. Para trabajar con otra historia, selecciónala. Cada historia conserva su propia entrevista y su última especificación válida durante la sesión. Para revisar el documento técnico, usa **Volver a definición técnica**; para regresar a la historia seleccionada, pulsa **Preparar especificación**.
-10. Con una especificación vigente, pulsa **Preparar plan**, aclara las decisiones de implementación y pulsa **Generar plan**. SpecLab recupera fragmentos del corpus específicos de esa historia; revisa el plan y sus fuentes antes de descargarlo. Para corregirlo, continúa su entrevista y vuelve a generarlo.
+10. Con una especificación vigente, pulsa **Preparar plan**, aclara las decisiones de implementación y pulsa **Generar plan**. SpecLab utiliza la entrevista de esa historia para recuperar fragmentos del corpus. Revisa el plan y sus fuentes antes de descargarlo. Si el modelo no cita ninguna fuente, se muestra una advertencia con el motivo indicado por el modelo, también en el Markdown: revisa los fragmentos y las cuestiones pendientes. Para corregirlo, continúa su entrevista y vuelve a generarlo.
 
 Si falla una intervención en las entrevistas de producto, técnica, especificación o plan, debes **reintentar el mensaje** o **descartarlo** antes de generar el documento correspondiente. Un mensaje descartado no se incluye en el documento.
 
@@ -58,7 +58,7 @@ El plan también necesita revisión cuando cambia su entrevista, la especificaci
 
 El ZIP contiene esas mismas últimas versiones descargables, no los cambios pendientes ni las conversaciones posteriores. No incluye la API key. Al importarlo se comprueban todos sus documentos y, si alguno falla, no se sustituye la sesión. El límite es de 1.000 archivos y 50 MiB, tanto para el ZIP como para su contenido descomprimido.
 
-La API key se usa para las llamadas a Gemini y a su modelo de embeddings. No la incluyas en el código, en la documentación ni en Git.
+La API key se usa para las llamadas a Gemini y a su modelo de embeddings. La consulta de embeddings del plan incluye las respuestas válidas de su entrevista y las preguntas asociadas. No incluyas la clave en el código, en la documentación ni en Git.
 
 ## Ejecutar localmente
 

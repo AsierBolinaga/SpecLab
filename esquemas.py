@@ -99,6 +99,7 @@ class BorradorPlan(BaseModel):
     verificacion: list[str]
     supuestos_pendientes: list[str]
     fuentes: list[DocumentoTecnico.FuenteTecnica]
+    motivo_sin_fuentes: str = ""
 
 
 class Plan(BorradorPlan):

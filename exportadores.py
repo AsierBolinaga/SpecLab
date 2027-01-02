@@ -216,6 +216,11 @@ def plan_a_markdown(plan: Plan) -> str:
         "## Fuentes técnicas", "",
         *(f"- **{fuente.fuente}:** {fuente.uso}" for fuente in plan.fuentes),
     ]
+    if not plan.fuentes:
+        lineas.append(
+            "**Advertencia:** El plan no cita fuentes recuperadas. "
+            f"Motivo indicado por el modelo: {plan.motivo_sin_fuentes}"
+        )
     return "\n".join(lineas).rstrip() + "\n"
 
 

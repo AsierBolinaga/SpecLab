@@ -23,8 +23,10 @@ def construir_consulta_tecnica(prd: PRD, preferencias: list[str]) -> str:
     return "\n".join(secciones)
 
 
-def construir_consulta_plan(especificacion: Especificacion, tecnico: DocumentoTecnico) -> str:
-    return "\n".join([
+def construir_consulta_plan(
+    especificacion: Especificacion, tecnico: DocumentoTecnico, mensajes: list[dict],
+) -> str:
+    secciones = [
         "Documentación técnica para implementar y verificar esta historia.",
         f"Historia: {especificacion.historia.titulo}. {especificacion.historia.enunciado}",
         f"Alcance: {especificacion.alcance}",
@@ -32,7 +34,17 @@ def construir_consulta_plan(especificacion: Especificacion, tecnico: DocumentoTe
         "Tecnologías y estado: " + "; ".join(
             f"{t.nombre} ({t.estado}): {t.funcion}" for t in tecnico.tecnologias
         ),
-    ])
+    ]
+    pregunta = ""
+    for mensaje in mensajes:
+        if mensaje["rol"] == "assistant":
+            pregunta = mensaje["contenido"]
+        elif mensaje["rol"] == "user":
+            if pregunta:
+                secciones.append("Intervención anterior del asistente: " + pregunta)
+            secciones.append("Respuesta del usuario: " + mensaje["contenido"])
+            pregunta = ""
+    return "\n".join(secciones)
 
 
 def formatear_contexto_recuperado(documentos: list[Document]) -> str:
