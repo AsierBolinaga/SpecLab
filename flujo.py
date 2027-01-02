@@ -243,10 +243,8 @@ def revision_especificacion_vigente(identificador: str) -> bool:
         and revision["prd_revision"] == huella_prd(st.session_state.prd)
         and revision["tecnico_revision"] == huella_tecnico(st.session_state.documento_tecnico)
         and revision["mensajes"] == mensajes_historia("especificacion", identificador)
-        and not any(
-            mensaje.get("pendiente_reenvio") and mensaje.get("historia") == identificador
-            for mensaje in st.session_state.mensajes
-        )
+        # Un fallo en el plan o las tareas no puede bloquear la especificación de la que dependen.
+        and mensaje_pendiente("especificacion", identificador) is None
     )
 
 
@@ -618,6 +616,7 @@ def generar_tareas_sesion(llm, historia_activa: PRD.HistoriaUsuario) -> None:
     plan = st.session_state.planes[identificador]
     anterior = st.session_state.tareas.get(identificador)
     mensajes = mensajes_historia("tareas", identificador)
+    correcciones: list[Exception] = []
     try:
         with st.spinner("Generando y validando las tareas..."):
             tareas = cadenas.generar_tareas(
@@ -625,6 +624,7 @@ def generar_tareas_sesion(llm, historia_activa: PRD.HistoriaUsuario) -> None:
                 plan["markdown"], st.session_state.documento_tecnico_markdown,
                 convertir_historial(mensajes), llm,
                 anterior=anterior["markdown"] if anterior else "",
+                al_corregir=correcciones.append,
             )
             validar_tareas(tareas, especificacion["documento"], plan["documento"])
             markdown = tareas_a_markdown(tareas)
@@ -640,8 +640,9 @@ def generar_tareas_sesion(llm, historia_activa: PRD.HistoriaUsuario) -> None:
     ) as error:
         _registrar_error("generación de las tareas", error)
         detalle = str(error) if isinstance(error, ErrorDocumento) else type(error).__name__
+        intentos = f" tras {len(correcciones)} correcciones automáticas" if correcciones else ""
         st.session_state.error = (
-            f"No se pudieron generar y validar las tareas ({detalle}). "
+            f"No se pudieron generar y validar las tareas{intentos} ({detalle}). "
             "Se conserva la última versión válida, si existía."
         )
     else:
@@ -653,4 +654,6 @@ def generar_tareas_sesion(llm, historia_activa: PRD.HistoriaUsuario) -> None:
             "pendiente": False,
         }
         st.session_state.mensaje_exito = f"Tareas de {identificador} generadas y validadas."
+        if correcciones:
+            st.session_state.mensaje_exito += f" Correcciones automáticas: {len(correcciones)}."
     st.rerun()

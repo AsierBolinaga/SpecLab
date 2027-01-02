@@ -225,7 +225,10 @@ def validar_plan(plan: Plan, historia: PRD.HistoriaUsuario, fuentes: list[str]) 
 
 
 def validar_tareas(tareas: ListaTareas, especificacion: Especificacion, plan: Plan) -> None:
-    """Comprueba la trazabilidad con la especificación y el plan, no el sentido del texto."""
+    """Comprueba la trazabilidad con la especificación y el plan, no el sentido del texto.
+
+    Reúne todos los errores para que el modelo pueda corregirlos de una vez.
+    """
     if tareas.historia != especificacion.historia:
         raise ErrorDocumento("La historia de las tareas no coincide con la especificación.")
     if tareas.fases != plan.fases:
@@ -233,47 +236,53 @@ def validar_tareas(tareas: ListaTareas, especificacion: Especificacion, plan: Pl
     if not tareas.tareas:
         raise ErrorDocumento("tareas.tareas necesita al menos un elemento.")
     requisitos = {r.identificador for r in especificacion.requisitos_funcionales}
+    errores: list[str] = []
     anteriores: list[str] = []
     cubiertos: set[str] = set()
     fase_anterior = 1
     for posicion, tarea in enumerate(tareas.tareas, start=1):
         identificador = f"T{posicion:03d}"
         if tarea.identificador != identificador:
-            raise ErrorDocumento(
+            errores.append(
                 f"Las tareas deben numerarse T001, T002…: se esperaba {identificador}."
             )
-        _comprobar_campos(tarea.descripcion, f"{identificador}.descripcion")
-        _comprobar_campos(tarea.verificacion, f"{identificador}.verificacion")
+        for campo in ("descripcion", "verificacion"):
+            if not getattr(tarea, campo).strip():
+                errores.append(f"{identificador}.{campo} está vacío.")
         if not 1 <= tarea.fase <= len(plan.fases):
-            raise ErrorDocumento(f"{identificador}.fase no corresponde a ninguna fase del plan.")
-        if tarea.fase < fase_anterior:
-            raise ErrorDocumento(f"{identificador} está fuera del orden de las fases del plan.")
+            errores.append(f"{identificador}.fase no corresponde a ninguna fase del plan.")
+        elif tarea.fase < fase_anterior:
+            errores.append(f"{identificador} está fuera del orden de las fases del plan.")
+        else:
+            fase_anterior = tarea.fase
         if not tarea.requisitos:
-            raise ErrorDocumento(f"{identificador} no indica los requisitos que cubre.")
+            errores.append(f"{identificador} no indica los requisitos que cubre.")
         inexistentes = [r for r in tarea.requisitos if r not in requisitos]
         if inexistentes:
-            raise ErrorDocumento(
+            errores.append(
                 f"{identificador} cita requisitos inexistentes: {', '.join(inexistentes)}."
             )
         # Solo se admiten dependencias anteriores, lo que impide ciclos.
         invalidas = [d for d in tarea.depende_de if d not in anteriores]
         if invalidas:
-            raise ErrorDocumento(
+            errores.append(
                 f"{identificador} depende de tareas que no son anteriores: {', '.join(invalidas)}."
             )
         anteriores.append(identificador)
         cubiertos.update(tarea.requisitos)
-        fase_anterior = tarea.fase
     sin_cubrir = sorted(requisitos - cubiertos)
     if sin_cubrir:
-        raise ErrorDocumento(f"Hay requisitos sin tareas: {', '.join(sin_cubrir)}.")
+        errores.append(f"Hay requisitos sin tareas: {', '.join(sin_cubrir)}.")
     vacias = sorted(set(range(1, len(plan.fases) + 1)) - {t.fase for t in tareas.tareas})
     if vacias:
-        raise ErrorDocumento(
+        errores.append(
             f"Hay fases del plan sin tareas: {', '.join(str(numero) for numero in vacias)}."
         )
     for indice, valor in enumerate(tareas.supuestos_pendientes, start=1):
-        _comprobar_campos(valor, f"tareas.supuestos_pendientes[{indice}]")
+        if not valor.strip():
+            errores.append(f"tareas.supuestos_pendientes[{indice}] está vacío.")
+    if errores:
+        raise ErrorDocumento(" ".join(errores))
 
 
 def cambios_ambiguos_requisitos(anterior: Especificacion, nuevo: Especificacion) -> list[tuple[str, str, str]]:

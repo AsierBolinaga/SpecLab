@@ -1,5 +1,9 @@
-from langchain_core.messages import BaseMessage
+from collections.abc import Callable
+
+from langchain_core.exceptions import OutputParserException
+from langchain_core.messages import BaseMessage, HumanMessage
 from langchain_google_genai import ChatGoogleGenerativeAI
+from pydantic import ValidationError
 
 from esquemas import (
     BorradorEspecificacion, BorradorPlan, BorradorTareas, DecisionesPlan, DecisionTecnica,
@@ -20,8 +24,11 @@ from prompts import (
     TAREAS_PROMPT,
 )
 from validacion import (
-    ids_prd, validar_especificacion, validar_plan, validar_prd, validar_tareas, validar_tecnico,
+    ErrorDocumento, ids_prd, validar_especificacion, validar_plan, validar_prd, validar_tareas,
+    validar_tecnico,
 )
+
+MAX_CORRECCIONES = 2
 
 
 def responder_conversacion(
@@ -177,17 +184,37 @@ def generar_tareas(
     especificacion: Especificacion, especificacion_markdown: str, plan: Plan,
     plan_markdown: str, tecnico_markdown: str, historial: list[BaseMessage],
     llm: ChatGoogleGenerativeAI, *, anterior: str = "",
+    al_corregir: Callable[[Exception], None] | None = None,
 ) -> ListaTareas:
-    """Sin RAG: las tareas descomponen un plan que ya se apoyó en el corpus."""
+    """Sin RAG: las tareas descomponen un plan que ya se apoyó en el corpus.
+
+    Un resultado inválido vuelve al modelo con sus errores hasta MAX_CORRECCIONES veces.
+    """
     cadena = TAREAS_PROMPT | llm.with_structured_output(BorradorTareas)
-    resultado = cadena.invoke({
+    entrada = {
         "tecnico": tecnico_markdown, "especificacion": especificacion_markdown,
         "plan": plan_markdown, "historial": historial,
         "anterior": anterior or "No hay tareas anteriores.",
-    })
-    borrador = BorradorTareas.model_validate(resultado)
-    tareas = ListaTareas(
-        historia=especificacion.historia, fases=plan.fases, **borrador.model_dump()
-    )
-    validar_tareas(tareas, especificacion, plan)
-    return tareas
+    }
+    correcciones = 0
+    while True:
+        borrador = None
+        try:
+            borrador = BorradorTareas.model_validate(cadena.invoke(entrada))
+            tareas = ListaTareas(
+                historia=especificacion.historia, fases=plan.fases, **borrador.model_dump()
+            )
+            validar_tareas(tareas, especificacion, plan)
+            return tareas
+        except (ErrorDocumento, ValidationError, OutputParserException) as error:
+            if correcciones == MAX_CORRECCIONES:
+                raise
+            correcciones += 1
+            if al_corregir is not None:
+                al_corregir(error)
+            propuesta = borrador.model_dump_json(indent=2) if borrador else "No se pudo interpretar."
+            entrada["correccion"] = [HumanMessage(content=(
+                f"La propuesta anterior no es válida: {error}\n\n"
+                f"Propuesta anterior:\n{propuesta}\n\n"
+                "Devuelve la lista completa corregida y conserva lo que ya es válido."
+            ))]

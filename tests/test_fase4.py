@@ -82,6 +82,51 @@ class ModeloTareasTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "plan"):
             responder_conversacion("x", [], "tareas", entrevista, especificacion_markdown="ESPEC")
 
+    def test_corrige_con_los_errores_y_desiste_tras_dos_intentos(self):
+        def borrador(*cambios):
+            return BorradorTareas(
+                **lista(cambios=cambios).model_dump(exclude={"historia", "fases"})
+            )
+
+        invalido = borrador((0, {"requisitos": ["RF-999"]}))
+        respuestas, llamadas = [], []
+
+        def responder(entrada):
+            llamadas.append(entrada.to_messages())
+            respuesta = respuestas.pop(0)
+            if isinstance(respuesta, Exception):
+                raise respuesta
+            return respuesta
+
+        modelo = Mock()
+        modelo.with_structured_output.return_value = RunnableLambda(responder)
+
+        def generar(al_corregir=None):
+            return generar_tareas(
+                especificacion(), "ESPEC", plan(), "PLAN", "TECNICO", [], modelo,
+                al_corregir=al_corregir,
+            )
+
+        corregidos = []
+        respuestas[:] = [invalido, borrador()]
+        self.assertEqual(generar(corregidos.append), lista())
+        self.assertEqual(len(corregidos), 1)
+        correccion = llamadas[-1][-1].content
+        self.assertIn("RF-999", correccion)
+        self.assertIn("Crear la vista del contador.", correccion)
+
+        llamadas.clear()
+        respuestas[:] = [None, invalido, invalido]
+        with self.assertRaisesRegex(ErrorDocumento, "RF-999"):
+            generar()
+        self.assertEqual(len(llamadas), 3)
+
+        llamadas.clear()
+        respuestas[:] = [RuntimeError("proveedor")]
+        with self.assertRaisesRegex(RuntimeError, "proveedor"):
+            generar()
+        self.assertEqual(len(llamadas), 1)
+
     def test_acepta_tareas_trazables_y_las_exporta_como_la_plantilla(self):
         tareas = lista()
         validar_tareas(tareas, especificacion(), plan())
@@ -127,6 +172,11 @@ class ModeloTareasTests(unittest.TestCase):
             validar_tareas(lista(), dos_requisitos, plan())
         with self.assertRaisesRegex(ErrorDocumento, "fases de las tareas"):
             validar_tareas(lista(), especificacion(), plan().model_copy(update={"fases": ["Otra"]}))
+        with self.assertRaisesRegex(ErrorDocumento, "RF-999.*T002.verificacion"):
+            validar_tareas(
+                lista(cambios=[(0, {"requisitos": ["RF-999"]}), (1, {"verificacion": ""})]),
+                especificacion(), plan(),
+            )
 
 
 class PersistenciaTareasTests(unittest.TestCase):
@@ -216,8 +266,13 @@ class SesionTareasTests(unittest.TestCase):
         self.assertEqual(responder.call_args.args[2], "tareas")
         self.assertIn("RF-001", responder.call_args.kwargs["especificacion_markdown"])
         self.assertIn("Implementar recepción", responder.call_args.kwargs["plan_markdown"])
-        with patch("cadenas.generar_tareas", return_value=lista()) as generar:
+        def generar_con_correccion(*_args, al_corregir, **_kwargs):
+            al_corregir(ErrorDocumento("T002 inválida"))
+            return lista()
+
+        with patch("cadenas.generar_tareas", side_effect=generar_con_correccion) as generar:
             boton(app, "Generar tareas").click().run()
+        self.assertIn("Correcciones automáticas: 1", app.session_state["mensaje_exito"])
         self.assertIn("No hay nada implementado", [m.content for m in generar.call_args.args[5]])
         datos = app.session_state["tareas"]["HU-01"]
         self.assertIn("- [ ] T001 [HU-01]", datos["markdown"])
@@ -278,6 +333,33 @@ class SesionTareasTests(unittest.TestCase):
         self.assertEqual(responder.call_args.args[1][-1].content, pregunta)
         self.assertFalse(boton(app, "Generar tareas").disabled)
         self.assertFalse(app.exception, app.exception)
+
+    def test_fallo_en_plan_o_tareas_no_bloquea_la_revision_de_la_especificacion(self):
+        spec = especificacion()
+        modificada = spec.model_copy(update={"requisitos_funcionales": [
+            spec.requisitos_funcionales[0].model_copy(
+                update={"descripcion": "Mostrar el contador en 5 segundos."}
+            ),
+        ]})
+        for fase, preparar in (("tareas", "Preparar tareas"), ("plan", "Preparar plan")):
+            with self.subTest(fase=fase):
+                app = self.cargar_con_plan()
+                boton(app, preparar).click().run()
+                with patch("cadenas.responder_conversacion", side_effect=RuntimeError("error")):
+                    with self.assertLogs("speclab", level="ERROR"):
+                        app.chat_input[0].set_value("La primera").run()
+                boton(app, "Preparar especificación").click().run()
+                with patch("cadenas.responder_conversacion", return_value="Entendido"):
+                    app.chat_input[0].set_value("Añadir el plazo").run()
+                with patch("cadenas.generar_especificacion", return_value=modificada):
+                    boton(app, "Generar especificación").click().run()
+                self.assertFalse(boton(app, "Aceptar cambios de requisitos").disabled)
+                boton(app, "Aceptar cambios de requisitos").click().run()
+                self.assertFalse(boton(app, "Preparar plan").disabled)
+                if fase == "plan":
+                    boton(app, "Preparar plan").click().run()
+                    self.assertTrue(boton(app, "Reintentar mensaje").disabled)
+                self.assertFalse(app.exception, app.exception)
 
     def test_historia_eliminada_archiva_sus_tareas(self):
         app = self.cargar_con_plan(archivos_tareas()[2])

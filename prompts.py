@@ -160,6 +160,7 @@ TAREAS_PROMPT = ChatPromptTemplate.from_messages([
      "Plan:\n{plan}\n\nTareas anteriores:\n{anterior}"),
     MessagesPlaceholder("historial"),
     ("human", "Genera las tareas con la información disponible."),
+    MessagesPlaceholder("correccion", optional=True),
 ])
 
 PRD_PROMPT = ChatPromptTemplate.from_messages([
