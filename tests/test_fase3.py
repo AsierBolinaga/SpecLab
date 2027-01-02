@@ -291,6 +291,22 @@ class SesionPlanTests(unittest.TestCase):
         app.run()
         return app, spec
 
+    def test_vaciar_sesion_descarta_la_confirmacion_de_migracion(self):
+        app = AppTest.from_file(str(RUTA_APP), default_timeout=90).run()
+        app.radio[0].set_value("ZIP").run()
+        app.file_uploader(key="subida_zip").set_value(
+            ("anterior.zip", zip_plan_con_motivo_anterior(), "application/zip")
+        ).run()
+        boton(app, "Cargar proyecto").click().run()
+        app.checkbox(key="confirmar_migracion_planes").check().run()
+        boton(app, "Vaciar sesión").click().run()
+        boton(app, "Cargar proyecto").click().run()
+        self.assertNotEqual(app.session_state["proyecto_id"], PROYECTO)
+        self.assertTrue(any("elimina ese motivo" in w.value for w in app.warning))
+        self.assertFalse(app.session_state["confirmar_migracion_planes"])
+        self.assertTrue(boton(app, "Cargar proyecto").disabled)
+        self.assertFalse(app.exception, app.exception)
+
     def test_importacion_antigua_exige_confirmacion_y_la_reinicia_al_cambiar_archivo(self):
         app = AppTest.from_file(str(RUTA_APP), default_timeout=90).run()
         app.session_state["prd"] = prd_ejemplo()

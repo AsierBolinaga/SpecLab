@@ -28,6 +28,7 @@ COLECCION_ANTERIOR = f"{COLLECTION_NAME}_backup"
 _bloqueo_indexacion = RLock()
 _VERSION_INDICE = 1
 _CLAVE_HUELLA = "speclab_huella"
+_CLAVE_FRAGMENTOS = "speclab_fragmentos"
 
 
 def _obtener_api_key(api_key: str | None = None) -> str:
@@ -118,7 +119,7 @@ def indexar(api_key: str | None = None) -> int:
 
 
 def asegurar_indice(api_key: str) -> bool:
-    """Reconstruye el índice si falta o no corresponde al corpus y configuración."""
+    """Reconstruye el índice si falta, está incompleto o no corresponde al corpus y configuración."""
     with _bloqueo_indexacion:
         huella = _huella_corpus(CORPUS_PATH)
         if CHROMA_DB_PATH.exists():
@@ -127,7 +128,13 @@ def asegurar_indice(api_key: str) -> bool:
                 nombres = {coleccion.name for coleccion in cliente.list_collections()}
                 if COLLECTION_NAME in nombres:
                     coleccion = cliente.get_collection(name=COLLECTION_NAME)
-                    if coleccion.count() > 0 and (coleccion.metadata or {}).get(_CLAVE_HUELLA) == huella:
+                    cantidad = coleccion.count()
+                    metadatos = coleccion.metadata or {}
+                    if (
+                        cantidad > 0
+                        and metadatos.get(_CLAVE_HUELLA) == huella
+                        and metadatos.get(_CLAVE_FRAGMENTOS) == cantidad
+                    ):
                         return False
             finally:
                 cliente.close()
@@ -187,7 +194,7 @@ def _indexar(api_key: str | None = None) -> int:
         if _huella_corpus(CORPUS_PATH) != huella:
             raise RuntimeError("El corpus o la configuración cambiaron durante la indexación.")
         cliente.get_collection(name=COLECCION_TEMPORAL).modify(
-            metadata={_CLAVE_HUELLA: huella}
+            metadata={_CLAVE_HUELLA: huella, _CLAVE_FRAGMENTOS: len(fragmentos)}
         )
 
         nombres_colecciones = {

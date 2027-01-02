@@ -253,6 +253,7 @@ if (
 
 if st.sidebar.button("Vaciar sesión", use_container_width=True):
     reiniciar_estado()
+    st.session_state.reiniciar_confirmacion_carga = True
     st.rerun()
 st.sidebar.caption("Descarga los documentos desde el panel de resultados.")
 

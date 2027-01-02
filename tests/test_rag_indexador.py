@@ -67,6 +67,39 @@ class IndexadorRagTests(unittest.TestCase):
                 with patch.object(indexador, "CHUNK_OVERLAP", 123):
                     self.assertTrue(indexador.asegurar_indice("clave"))
 
+    def test_asegurar_reindexa_un_indice_incompleto_o_sin_recuento(self) -> None:
+        with TemporaryDirectory() as directorio:
+            raiz = Path(directorio)
+            corpus = raiz / "corpus"
+            corpus.mkdir()
+            (corpus / "react.md").write_text("React", encoding="utf-8")
+            (corpus / "postgresql.md").write_text("PostgreSQL", encoding="utf-8")
+            base = raiz / "db"
+            with (
+                patch.object(indexador, "CORPUS_PATH", corpus),
+                patch.object(indexador, "CHROMA_DB_PATH", base),
+                patch.object(indexador, "GoogleGenerativeAIEmbeddings", return_value=EmbeddingsDeterministas()),
+            ):
+                indexador.indexar("clave")
+                cliente = chromadb.PersistentClient(path=str(base))
+                try:
+                    cliente.get_collection(indexador.COLLECTION_NAME).delete(ids=["react.md::chunk-0000"])
+                finally:
+                    cliente.close()
+                self.assertTrue(indexador.asegurar_indice("clave"))
+                cliente = chromadb.PersistentClient(path=str(base))
+                try:
+                    coleccion = cliente.get_collection(indexador.COLLECTION_NAME)
+                    self.assertEqual(coleccion.count(), 2)
+                    # Índice de la versión anterior: tiene huella, pero no recuento.
+                    coleccion.modify(metadata={
+                        indexador._CLAVE_HUELLA: coleccion.metadata[indexador._CLAVE_HUELLA]
+                    })
+                finally:
+                    cliente.close()
+                self.assertTrue(indexador.asegurar_indice("clave"))
+                self.assertFalse(indexador.asegurar_indice("clave"))
+
     def test_error_al_reindexar_no_acepta_el_indice_antiguo(self) -> None:
         with TemporaryDirectory() as directorio:
             raiz = Path(directorio)

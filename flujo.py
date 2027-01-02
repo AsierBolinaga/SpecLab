@@ -312,8 +312,8 @@ def generar_tecnico_sesion(llm, api_key: str, k: int) -> None:
     etapa = "preparación del índice"
     try:
         with st.spinner(
-            "Comprobando el índice técnico. Si falta o está desactualizado, se reconstruirá con Google "
-            "y puede consumir cuota..."
+            "Comprobando el índice técnico. Si falta, está incompleto o desactualizado, "
+            "se reconstruirá con Google y puede consumir cuota..."
         ):
             indexador.asegurar_indice(api_key.strip())
         etapa = "recuperación del corpus"
