@@ -6,11 +6,12 @@ import streamlit as st
 
 from exportadores import (
     documento_tecnico_a_markdown, especificacion_a_markdown, plan_a_markdown, prd_a_markdown, prefijo_proyecto,
+    tareas_a_markdown,
 )
 from flujo import preparar_historia
 from persistencia import (
-    ProyectoCargado, exportar_especificacion, exportar_plan, exportar_prd, exportar_tecnico,
-    huella_especificacion, huella_prd, huella_tecnico,
+    ProyectoCargado, exportar_especificacion, exportar_plan, exportar_prd, exportar_tareas,
+    exportar_tecnico, huella_especificacion, huella_plan, huella_prd, huella_tecnico,
 )
 
 
@@ -47,6 +48,8 @@ def _valores_iniciales() -> dict:
         "especificaciones_en_revision": {},
         "planes": {},
         "planes_archivados": {},
+        "tareas": {},
+        "tareas_archivadas": {},
         "fuentes_recuperadas": [],
         "documento_tecnico_pendiente": False,
         "prd_pendiente": False,
@@ -149,6 +152,26 @@ def aplicar_proyecto(proyecto: ProyectoCargado) -> None:
                 "especificacion_revision": huella_especificacion(especificacion),
                 "fuentes_recuperadas": cargado.fuentes_recuperadas,
                 "decisiones_rag": cargado.decisiones_rag,
+                "pendiente": False,
+            }
+        for historia_id, cargadas in proyecto.tareas.items():
+            especificacion = proyecto.especificaciones[historia_id].documento
+            plan = proyecto.planes[historia_id].documento
+            estado.mensajes.extend(
+                {**mensaje, "fase": "tareas", "historia": historia_id}
+                for mensaje in cargadas.mensajes
+            )
+            estado.tareas[historia_id] = {
+                "documento": cargadas.documento,
+                "markdown": tareas_a_markdown(cargadas.documento),
+                "archivo": exportar_tareas(
+                    cargadas.documento, proyecto.proyecto_id, proyecto.prd,
+                    tecnico.documento, especificacion, plan, cargadas.mensajes,
+                ),
+                "prd_revision": huella_prd(proyecto.prd),
+                "tecnico_revision": huella_tecnico(tecnico.documento),
+                "especificacion_revision": huella_especificacion(especificacion),
+                "plan_revision": huella_plan(plan),
                 "pendiente": False,
             }
         historia_id = next(iter(proyecto.especificaciones))

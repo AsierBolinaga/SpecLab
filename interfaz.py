@@ -5,11 +5,14 @@ import hashlib
 import streamlit as st
 
 from estado import aplicar_proyecto
-from exportadores import nombre_archivo_especificacion, nombre_archivo_plan, prefijo_proyecto, secciones_markdown
+from exportadores import (
+    nombre_archivo_especificacion, nombre_archivo_plan, nombre_archivo_tareas, prefijo_proyecto,
+    secciones_markdown,
+)
 from flujo import (
     aceptar_revision_especificacion, cambiar_historia, documentos_base_vigentes,
-    especificacion_vigente, plan_vigente, preparar_historia, preparar_plan,
-    revision_especificacion_vigente,
+    especificacion_vigente, plan_vigente, preparar_historia, preparar_plan, preparar_tareas,
+    revision_especificacion_vigente, tareas_vigentes,
 )
 from persistencia import (
     ErrorCarga, cargar_proyecto, cargar_proyecto_zip, exportar_proyecto_zip,
@@ -60,7 +63,7 @@ def mostrar_carga() -> None:
     with st.sidebar.expander("Retomar proyecto desde Markdown o ZIP", expanded=not hay_trabajo):
         st.caption(
             "Carga un PRD para continuar con la definición técnica y, opcionalmente, "
-            "un documento técnico, especificaciones y planes para retomar historias. "
+            "un documento técnico, especificaciones, planes y tareas para retomar historias. "
             "También puedes cargar un ZIP descargado de SpecLab. No se necesita la API key."
         )
         formato_carga = st.radio(
@@ -72,13 +75,17 @@ def mostrar_carga() -> None:
         archivo_tecnico = None
         archivos_especificaciones = []
         archivos_planes = []
+        archivos_tareas = []
         if formato_carga == "ZIP":
             archivo_zip = st.file_uploader(
                 "Proyecto (.zip)", type=["zip"], key="subida_zip",
                 on_change=_desconfirmar_carga,
             )
         else:
-            st.caption("Se admite un PRD, un documento técnico y una especificación y un plan por historia.")
+            st.caption(
+                "Se admite un PRD, un documento técnico y, por historia, una especificación, "
+                "un plan y una lista de tareas."
+            )
             archivo_prd = st.file_uploader(
                 "PRD (.md)", type=["md"], accept_multiple_files=False, key="subida_prd",
                 on_change=_desconfirmar_carga,
@@ -95,10 +102,17 @@ def mostrar_carga() -> None:
                 "Planes (.md, opcional)", type=["md"], accept_multiple_files=True,
                 key="subida_plan", on_change=_desconfirmar_carga,
             )
+            archivos_tareas = st.file_uploader(
+                "Tareas (.md, opcional)", type=["md"], accept_multiple_files=True,
+                key="subida_tareas", on_change=_desconfirmar_carga,
+            )
         archivos_actuales = (
             [archivo_zip] if archivo_zip is not None else []
         ) if formato_carga == "ZIP" else [
-            archivo for archivo in [archivo_prd, archivo_tecnico, *archivos_especificaciones, *archivos_planes]
+            archivo for archivo in [
+                archivo_prd, archivo_tecnico, *archivos_especificaciones, *archivos_planes,
+                *archivos_tareas,
+            ]
             if archivo is not None
         ]
         pendiente = st.session_state.get("migracion_planes_pendiente")
@@ -143,6 +157,7 @@ def mostrar_carga() -> None:
                     _texto_subido(archivo_tecnico) if archivo_tecnico is not None else None,
                     [_texto_subido(archivo) for archivo in archivos_especificaciones],
                     [_texto_subido(archivo) for archivo in archivos_planes],
+                    [_texto_subido(archivo) for archivo in archivos_tareas],
                     permitir_migracion=True,
                 )
             else:
@@ -219,6 +234,14 @@ def mostrar_resultados(nombre_valido: bool) -> None:
                 ):
                     preparar_plan(elegida)
                     st.rerun()
+            if st.session_state.fase != "tareas" or st.session_state.historia_activa != elegida:
+                if st.button(
+                    "Preparar tareas", disabled=not plan_vigente(elegida),
+                    help="Necesita un plan vigente de esta historia.",
+                    use_container_width=True,
+                ):
+                    preparar_tareas(elegida)
+                    st.rerun()
             st.markdown(
                 f"**Caso de uso:** {historia.caso_uso_asociado}\n\n{historia.enunciado}"
             )
@@ -236,6 +259,7 @@ def mostrar_resultados(nombre_valido: bool) -> None:
     st.subheader("Archivos generados")
     especificacion_actual = st.session_state.especificaciones.get(elegida)
     plan_actual = st.session_state.planes.get(elegida)
+    tareas_actuales = st.session_state.tareas.get(elegida)
     revision = st.session_state.especificaciones_en_revision.get(elegida)
     if revision is not None:
         st.warning(
@@ -290,6 +314,13 @@ def mostrar_resultados(nombre_valido: bool) -> None:
             mime="text/markdown; charset=utf-8", key="descargar_plan",
             disabled=not nombre_valido,
         )
+    if tareas_actuales is not None:
+        st.download_button(
+            "Descargar tareas (.md)", data=tareas_actuales["archivo"],
+            file_name=nombre_descarga(nombre_archivo_tareas(tareas_actuales["documento"].historia)),
+            mime="text/markdown; charset=utf-8", key="descargar_tareas",
+            disabled=not nombre_valido,
+        )
     if (
         st.session_state.prd_markdown
         and st.session_state.historias_csv
@@ -314,6 +345,8 @@ def mostrar_resultados(nombre_valido: bool) -> None:
                 st.session_state.historias_csv,
                 planes={identificador: datos["archivo"]
                         for identificador, datos in st.session_state.planes.items()},
+                tareas={identificador: datos["archivo"]
+                        for identificador, datos in st.session_state.tareas.items()},
             )
         except ErrorCarga as error:
             st.warning(
@@ -364,6 +397,20 @@ def mostrar_resultados(nombre_valido: bool) -> None:
                 f"Descargar plan archivado de {identificador} (.md)", data=datos["archivo"],
                 file_name=nombre_descarga(nombre_archivo_plan(datos["documento"].historia)),
                 mime="text/markdown; charset=utf-8", key=f"descargar_plan_archivado_{identificador}",
+                disabled=not nombre_valido,
+            )
+
+    if st.session_state.tareas_archivadas:
+        st.subheader("Tareas archivadas")
+        st.caption(
+            "Las tareas de historias eliminadas quedan fuera del ZIP y se perderán al terminar "
+            "la sesión. Para importarlas necesitarás su especificación y su plan originales."
+        )
+        for identificador, datos in st.session_state.tareas_archivadas.items():
+            st.download_button(
+                f"Descargar tareas archivadas de {identificador} (.md)", data=datos["archivo"],
+                file_name=nombre_descarga(nombre_archivo_tareas(datos["documento"].historia)),
+                mime="text/markdown; charset=utf-8", key=f"descargar_tareas_archivadas_{identificador}",
                 disabled=not nombre_valido,
             )
 
@@ -445,6 +492,15 @@ def mostrar_resultados(nombre_valido: bool) -> None:
         for fuente in plan_actual["fuentes_recuperadas"]:
             with st.expander(f"{fuente['source']} · fragmento {fuente['chunk_index']} · plan"):
                 st.markdown(fuente["contenido"])
+
+    if tareas_actuales is not None:
+        st.divider()
+        if not tareas_vigentes(elegida):
+            st.warning(
+                "Las tareas tienen cambios pendientes o sus documentos de partida han cambiado. "
+                "Se muestra la última versión válida; vuelve a generarlas."
+            )
+        previsualizar_documento(tareas_actuales["markdown"])
 
     st.subheader("Fuentes recuperadas")
     if st.session_state.fuentes_recuperadas:

@@ -16,12 +16,14 @@ from esquemas import TurnoTecnico
 from exportadores import historias_a_csv, prefijo_proyecto
 from estado import cambiar_nombre_proyecto, iniciar_estado, reiniciar_estado
 from flujo import (
-    _registrar_error, buscar_historia, convertir_historial, documentos_base_vigentes,
-    especificacion_vigente, generar_especificacion_sesion, generar_plan_sesion,
-    generar_prd_sesion, generar_tecnico_sesion, mensaje_pendiente, preparar_historia,
+    FASES_HISTORIA, _registrar_error, buscar_historia, contexto_documentos, convertir_historial,
+    documentos_base_vigentes, documentos_de_fase, especificacion_vigente,
+    generar_especificacion_sesion, generar_plan_sesion, generar_prd_sesion,
+    generar_tareas_sesion, generar_tecnico_sesion, mensaje_pendiente, mensajes_historia,
+    plan_vigente, preparar_historia, preparar_plan,
 )
 from interfaz import mostrar_carga, mostrar_resultados
-from persistencia import huella_especificacion, huella_prd, huella_tecnico
+from persistencia import huella_prd
 
 st.set_page_config(page_title="SpecLab", page_icon="🧭", layout="wide")
 st.title("SpecLab")
@@ -169,13 +171,15 @@ generar_documento_tecnico_pulsado = st.sidebar.button(
     use_container_width=True,
 )
 historia_activa = buscar_historia(st.session_state.historia_activa)
-hay_respuestas_especificacion = any(
-    mensaje["rol"] == "user"
-    and mensaje["fase"] == "especificacion"
-    and mensaje.get("historia") == st.session_state.historia_activa
-    and not mensaje.get("fallido")
-    for mensaje in st.session_state.mensajes
-)
+
+
+def hay_respuestas(fase: str) -> bool:
+    return any(
+        mensaje["rol"] == "user"
+        for mensaje in mensajes_historia(fase, st.session_state.historia_activa)
+    )
+
+
 generar_especificacion_pulsado = st.sidebar.button(
     "Generar especificación",
     disabled=not (
@@ -183,34 +187,46 @@ generar_especificacion_pulsado = st.sidebar.button(
         and st.session_state.fase == "especificacion"
         and documentos_base_vigentes()
         and historia_activa is not None
-        and hay_respuestas_especificacion
+        and hay_respuestas("especificacion")
         and fallido_actual is None
         and st.session_state.historia_activa not in st.session_state.especificaciones_en_revision
     ),
     help="Selecciona una historia, prepara su especificación y responde en la entrevista.",
     use_container_width=True,
 )
-hay_respuestas_plan = any(
-    mensaje["rol"] == "user" and mensaje["fase"] == "plan"
-    and mensaje.get("historia") == st.session_state.historia_activa
-    and not mensaje.get("fallido")
-    for mensaje in st.session_state.mensajes
-)
 generar_plan_pulsado = st.sidebar.button(
     "Generar plan",
     disabled=not (
         llm is not None and st.session_state.fase == "plan"
         and historia_activa is not None and especificacion_vigente(st.session_state.historia_activa)
-        and hay_respuestas_plan and fallido_actual is None
+        and hay_respuestas("plan") and fallido_actual is None
     ),
     help="Necesita una especificación vigente y una respuesta en la entrevista del plan.",
+    use_container_width=True,
+)
+generar_tareas_pulsado = st.sidebar.button(
+    "Generar tareas",
+    disabled=not (
+        llm is not None and st.session_state.fase == "tareas"
+        and historia_activa is not None and plan_vigente(st.session_state.historia_activa)
+        and hay_respuestas("tareas") and fallido_actual is None
+    ),
+    help="Necesita un plan vigente y una respuesta en la entrevista de tareas.",
     use_container_width=True,
 )
 if st.session_state.fase == "plan" and historia_activa is not None:
     if st.sidebar.button("Volver a especificación", use_container_width=True):
         preparar_historia(historia_activa.identificador)
         st.rerun()
-if st.session_state.fase in ("especificacion", "plan"):
+if st.session_state.fase == "tareas" and historia_activa is not None:
+    if st.sidebar.button(
+        "Volver al plan",
+        disabled=not especificacion_vigente(historia_activa.identificador),
+        use_container_width=True,
+    ):
+        preparar_plan(historia_activa.identificador)
+        st.rerun()
+if st.session_state.fase in FASES_HISTORIA:
     if st.sidebar.button("Volver a definición técnica", use_container_width=True):
         st.session_state.fase = "tecnico"
         st.session_state.historia_activa = None
@@ -251,6 +267,12 @@ if (
 ):
     generar_plan_sesion(llm, historia_activa, api_key, int(k))
 
+if (
+    generar_tareas_pulsado and llm is not None and historia_activa is not None
+    and plan_vigente(historia_activa.identificador)
+):
+    generar_tareas_sesion(llm, historia_activa)
+
 if st.sidebar.button("Vaciar sesión", use_container_width=True):
     reiniciar_estado()
     st.session_state.reiniciar_confirmacion_carga = True
@@ -268,6 +290,7 @@ with col_conversacion:
         "tecnico": "Definición técnica",
         "especificacion": f"Especificación de {st.session_state.historia_activa}",
         "plan": f"Plan de {st.session_state.historia_activa}",
+        "tareas": f"Tareas de {st.session_state.historia_activa}",
     }[st.session_state.fase]
     st.caption(f"Etapa actual: {nombre_fase}")
 
@@ -286,7 +309,7 @@ with col_conversacion:
         st.caption("Casos límite: ¿qué situaciones excepcionales o errores deben contemplarse?")
 
     for mensaje in st.session_state.mensajes:
-        if mensaje["fase"] in ("especificacion", "plan") and (
+        if mensaje["fase"] in FASES_HISTORIA and (
             st.session_state.fase != mensaje["fase"]
             or mensaje.get("historia") != st.session_state.historia_activa
         ):
@@ -306,13 +329,16 @@ with col_conversacion:
         "tecnico": "Indica tus preferencias o restricciones técnicas...",
         "especificacion": "Aclara los requisitos de la historia seleccionada...",
         "plan": "Aclara cómo implementar o verificar esta historia...",
+        "tareas": "Aclara qué existe ya, el nivel de detalle o cuándo está terminado...",
     }[st.session_state.fase]
     entrevista_disponible = (
-        st.session_state.fase not in ("especificacion", "plan")
+        st.session_state.fase not in FASES_HISTORIA
         or (st.session_state.fase == "especificacion"
             and documentos_base_vigentes() and historia_activa is not None)
         or (st.session_state.fase == "plan" and historia_activa is not None
             and especificacion_vigente(historia_activa.identificador))
+        or (st.session_state.fase == "tareas" and historia_activa is not None
+            and plan_vigente(historia_activa.identificador))
     )
     reintentar = False
     if fallido_actual is not None:
@@ -321,6 +347,8 @@ with col_conversacion:
         )
         if st.session_state.fase == "plan" and not entrevista_disponible:
             st.warning("Actualiza primero la especificación antes de reintentar el mensaje del plan.")
+        if st.session_state.fase == "tareas" and not entrevista_disponible:
+            st.warning("Actualiza primero el plan antes de reintentar el mensaje de las tareas.")
         confirmar_reintento = True
         if st.session_state.fase == "tecnico":
             contexto_disponible = (
@@ -342,26 +370,28 @@ with col_conversacion:
                     "Confirmo que la respuesta sigue siendo aplicable al PRD actual",
                     key="confirmar_reintento_tecnico",
                 )
-        elif st.session_state.fase == "plan" and entrevista_disponible:
-            contexto_actual = (
-                huella_prd(st.session_state.prd),
-                huella_tecnico(st.session_state.documento_tecnico),
-                huella_especificacion(st.session_state.especificaciones[st.session_state.historia_activa]["documento"]),
+        elif st.session_state.fase in ("plan", "tareas") and entrevista_disponible:
+            contexto_actual = contexto_documentos(
+                st.session_state.fase, st.session_state.historia_activa
             )
             if contexto_actual != fallido_actual["contexto_original"]:
-                st.warning("Los documentos del plan han cambiado desde este mensaje. Revisa si sigue siendo aplicable.")
+                documentos_de = "del plan" if st.session_state.fase == "plan" else "de las tareas"
+                st.warning(
+                    f"Los documentos {documentos_de} han cambiado desde este mensaje. "
+                    "Revisa si sigue siendo aplicable."
+                )
                 st.markdown(
                     f"**Pregunta original:** {fallido_actual['pregunta_original']}\n\n"
                     f"**Respuesta pendiente:** {fallido_actual['contenido']}"
                 )
                 confirmar_reintento = st.checkbox(
                     "Confirmo que la respuesta sigue siendo aplicable a los documentos actuales",
-                    key=f"confirmar_reintento_plan_{st.session_state.historia_activa}",
+                    key=f"confirmar_reintento_{st.session_state.fase}_{st.session_state.historia_activa}",
                 )
         reintentar = st.button(
             "Reintentar mensaje",
             disabled=llm is None or not confirmar_reintento
-            or (st.session_state.fase == "plan" and not entrevista_disponible),
+            or (st.session_state.fase in ("plan", "tareas") and not entrevista_disponible),
         )
         if st.button("Descartar mensaje fallido"):
             fallido_actual["pendiente_reenvio"] = False
@@ -369,9 +399,8 @@ with col_conversacion:
             if st.session_state.fase == "producto":
                 st.session_state.prd_pendiente = fallido_actual["prd_pendiente_previo"]
                 st.session_state.documento_tecnico_pendiente = fallido_actual["tecnico_pendiente_previo"]
-            elif st.session_state.fase in ("especificacion", "plan"):
-                documentos = (st.session_state.especificaciones if st.session_state.fase == "especificacion"
-                              else st.session_state.planes)
+            elif st.session_state.fase in FASES_HISTORIA:
+                documentos = documentos_de_fase(st.session_state.fase)
                 anterior = documentos.get(st.session_state.historia_activa)
                 if anterior is not None:
                     anterior["pendiente"] = fallido_actual["pendiente_previo"]
@@ -403,8 +432,8 @@ with col_conversacion:
                 st.session_state.prd_pendiente = True
                 if st.session_state.documento_tecnico is not None:
                     st.session_state.documento_tecnico_pendiente = True
-            if fase in ("especificacion", "plan"):
-                documentos = st.session_state.especificaciones if fase == "especificacion" else st.session_state.planes
+            if fase in FASES_HISTORIA:
+                documentos = documentos_de_fase(fase)
                 anterior = documentos.get(st.session_state.historia_activa)
                 pendiente_previo = (
                     fallido_actual["pendiente_previo"] if reintentar
@@ -416,7 +445,7 @@ with col_conversacion:
             hilo = [
                 m for m in st.session_state.mensajes
                 if m["fase"] == fase and not m.get("fallido")
-                and (fase not in ("especificacion", "plan")
+                and (fase not in FASES_HISTORIA
                      or m.get("historia") == st.session_state.historia_activa)
             ]
             pregunta = next(
@@ -424,7 +453,7 @@ with col_conversacion:
                 "",
             )
             pregunta_recuperada = False
-            if fase in ("tecnico", "plan") and reintentar:
+            if fase in ("tecnico", "plan", "tareas") and reintentar:
                 pregunta = fallido_actual["pregunta_original"]
                 if pregunta and (not hilo or hilo[-1]["rol"] != "assistant"
                                  or hilo[-1]["contenido"] != pregunta):
@@ -441,19 +470,14 @@ with col_conversacion:
                     fallido_actual["prd_revision"] if reintentar
                     else huella_prd(st.session_state.prd)
                 )
-            elif fase in ("especificacion", "plan"):
+            elif fase in FASES_HISTORIA:
                 entrada["historia"] = st.session_state.historia_activa
                 entrada["pendiente_previo"] = pendiente_previo
-                if fase == "plan":
+                if fase in ("plan", "tareas"):
                     entrada["pregunta_original"] = pregunta
                     entrada["contexto_original"] = (
-                        fallido_actual["contexto_original"] if reintentar else (
-                            huella_prd(st.session_state.prd),
-                            huella_tecnico(st.session_state.documento_tecnico),
-                            huella_especificacion(
-                                st.session_state.especificaciones[st.session_state.historia_activa]["documento"]
-                            ),
-                        )
+                        fallido_actual["contexto_original"] if reintentar
+                        else contexto_documentos(fase, st.session_state.historia_activa)
                     )
             st.session_state.mensajes.append(entrada)
             with zona_mensaje_actual:
@@ -486,6 +510,18 @@ with col_conversacion:
                             ]["markdown"],
                             plan_anterior=anterior["markdown"] if anterior is not None else "",
                         )
+                    elif fase == "tareas":
+                        turno = responder_conversacion(
+                            mensaje, historial, fase, llm, **contexto,
+                            tecnico_markdown=st.session_state.documento_tecnico_markdown or "",
+                            especificacion_markdown=st.session_state.especificaciones[
+                                st.session_state.historia_activa
+                            ]["markdown"],
+                            plan_markdown=st.session_state.planes[
+                                st.session_state.historia_activa
+                            ]["markdown"],
+                            tareas_anteriores=anterior["markdown"] if anterior is not None else "",
+                        )
                     else:
                         turno = responder_conversacion(
                             mensaje, historial, fase, llm, **contexto
@@ -516,7 +552,7 @@ with col_conversacion:
                             "rol": "assistant", "contenido": pregunta, "fase": fase,
                             "contexto_reintento": True,
                         }
-                        if fase == "plan":
+                        if fase in FASES_HISTORIA:
                             contexto_recuperado["historia"] = st.session_state.historia_activa
                         st.session_state.mensajes.insert(-1, contexto_recuperado)
                     if fase == "tecnico":
@@ -530,7 +566,7 @@ with col_conversacion:
                         if st.session_state.documento_tecnico is not None:
                             st.session_state.documento_tecnico_pendiente = True
                     salida = {"rol": "assistant", "contenido": respuesta, "fase": fase}
-                    if fase in ("especificacion", "plan"):
+                    if fase in FASES_HISTORIA:
                         salida["historia"] = st.session_state.historia_activa
                     st.session_state.mensajes.append(salida)
                 else:

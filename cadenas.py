@@ -1,20 +1,27 @@
 from langchain_core.messages import BaseMessage
 from langchain_google_genai import ChatGoogleGenerativeAI
 
-from esquemas import BorradorEspecificacion, BorradorPlan, DecisionesPlan, DecisionTecnica, DocumentoTecnico, Especificacion, Plan, PRD, TurnoTecnico
+from esquemas import (
+    BorradorEspecificacion, BorradorPlan, BorradorTareas, DecisionesPlan, DecisionTecnica,
+    DocumentoTecnico, Especificacion, ListaTareas, Plan, PRD, TurnoTecnico,
+)
 from exportadores import prd_a_markdown
 from prompts import (
     CONVERSACION_PRODUCTO_PROMPT,
     CONVERSACION_ESPECIFICACION_PROMPT,
     CONVERSACION_PLAN_PROMPT,
+    CONVERSACION_TAREAS_PROMPT,
     CONVERSACION_TECNICA_PROMPT,
     DECISIONES_PLAN_PROMPT,
     DOCUMENTO_TECNICO_PROMPT,
     ESPECIFICACION_PROMPT,
     PLAN_PROMPT,
     PRD_PROMPT,
+    TAREAS_PROMPT,
 )
-from validacion import ids_prd, validar_especificacion, validar_plan, validar_prd, validar_tecnico
+from validacion import (
+    ids_prd, validar_especificacion, validar_plan, validar_prd, validar_tareas, validar_tecnico,
+)
 
 
 def responder_conversacion(
@@ -30,6 +37,8 @@ def responder_conversacion(
     especificacion_anterior: str = "",
     especificacion_markdown: str = "",
     plan_anterior: str = "",
+    plan_markdown: str = "",
+    tareas_anteriores: str = "",
 ) -> str | TurnoTecnico:
     """Una llamada por turno, incluso al interpretar las decisiones técnicas."""
     datos = {"historial": historial, "mensaje": mensaje, "prd": prd_markdown}
@@ -54,6 +63,14 @@ def responder_conversacion(
         return cadena.invoke({
             **datos, "tecnico": tecnico_markdown, "especificacion": especificacion_markdown,
             "anterior": plan_anterior or "No hay plan anterior.",
+        }).text
+    if fase == "tareas":
+        if not especificacion_markdown or not plan_markdown:
+            raise ValueError("Se necesitan la especificación y el plan para la entrevista de tareas.")
+        cadena = CONVERSACION_TAREAS_PROMPT | llm
+        return cadena.invoke({
+            **datos, "tecnico": tecnico_markdown, "especificacion": especificacion_markdown,
+            "plan": plan_markdown, "anterior": tareas_anteriores or "No hay tareas anteriores.",
         }).text
     if fase != "tecnico":
         raise ValueError(f"Fase de conversación no compatible: {fase}")
@@ -154,3 +171,23 @@ def generar_plan(
     plan = Plan(historia=especificacion.historia, **borrador.model_dump())
     validar_plan(plan, especificacion.historia, fuentes_disponibles)
     return plan
+
+
+def generar_tareas(
+    especificacion: Especificacion, especificacion_markdown: str, plan: Plan,
+    plan_markdown: str, tecnico_markdown: str, historial: list[BaseMessage],
+    llm: ChatGoogleGenerativeAI, *, anterior: str = "",
+) -> ListaTareas:
+    """Sin RAG: las tareas descomponen un plan que ya se apoyó en el corpus."""
+    cadena = TAREAS_PROMPT | llm.with_structured_output(BorradorTareas)
+    resultado = cadena.invoke({
+        "tecnico": tecnico_markdown, "especificacion": especificacion_markdown,
+        "plan": plan_markdown, "historial": historial,
+        "anterior": anterior or "No hay tareas anteriores.",
+    })
+    borrador = BorradorTareas.model_validate(resultado)
+    tareas = ListaTareas(
+        historia=especificacion.historia, fases=plan.fases, **borrador.model_dump()
+    )
+    validar_tareas(tareas, especificacion, plan)
+    return tareas

@@ -7,7 +7,7 @@ import unicodedata
 
 from markdown_it import MarkdownIt
 
-from esquemas import DocumentoTecnico, Especificacion, Plan, PRD
+from esquemas import DocumentoTecnico, Especificacion, ListaTareas, Plan, PRD
 
 
 def secciones_markdown(markdown: str) -> tuple[str, list[tuple[str, str]]]:
@@ -203,6 +203,39 @@ def nombre_archivo_especificacion(historia: PRD.HistoriaUsuario) -> str:
 
 def nombre_archivo_plan(historia: PRD.HistoriaUsuario) -> str:
     return nombre_archivo_especificacion(historia).removesuffix("_spec.md") + "_plan.md"
+
+
+def nombre_archivo_tareas(historia: PRD.HistoriaUsuario) -> str:
+    return nombre_archivo_especificacion(historia).removesuffix("_spec.md") + "_tasks.md"
+
+
+def _una_linea(texto: str) -> str:
+    # Un salto de línea rompería la lista o el encabezado que lo contiene.
+    return " ".join(texto.split())
+
+
+def tareas_a_markdown(tareas: ListaTareas) -> str:
+    historia = tareas.historia
+    lineas = [
+        f"# Tareas · {historia.identificador} · {historia.titulo}", "",
+        f"[Especificación]({nombre_archivo_especificacion(historia)}) · "
+        f"[Plan]({nombre_archivo_plan(historia)})",
+    ]
+    for numero, fase in enumerate(tareas.fases, start=1):
+        lineas.extend(["", f"## Fase {numero} · {_una_linea(fase)}", ""])
+        for tarea in (t for t in tareas.tareas if t.fase == numero):
+            lineas.extend([
+                f"- [ ] {tarea.identificador} [{historia.identificador}] "
+                f"{_una_linea(tarea.descripcion)}",
+                f"  - Requisitos: {', '.join(tarea.requisitos)}",
+                f"  - Depende de: {', '.join(tarea.depende_de) or 'ninguna'}",
+                f"  - Verificación: {_una_linea(tarea.verificacion)}",
+            ])
+    lineas.extend([
+        "", "## Supuestos y cuestiones pendientes", "",
+        *(f"- {_una_linea(item)}" for item in tareas.supuestos_pendientes or ["Ninguno indicado."]),
+    ])
+    return "\n".join(lineas).rstrip() + "\n"
 
 
 def plan_a_markdown(plan: Plan) -> str:

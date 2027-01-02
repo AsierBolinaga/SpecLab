@@ -107,6 +107,29 @@ class Plan(BorradorPlan):
     historia: PRD.HistoriaUsuario
 
 
+class Tarea(BaseModel):
+    """Acción concreta y verificable de una historia."""
+
+    identificador: str
+    fase: int
+    descripcion: str
+    requisitos: list[str]
+    depende_de: list[str]
+    verificacion: str
+
+
+class BorradorTareas(BaseModel):
+    """Salida del modelo; la historia y las fases las aporta la aplicación."""
+
+    tareas: list[Tarea]
+    supuestos_pendientes: list[str]
+
+
+class ListaTareas(BorradorTareas):
+    historia: PRD.HistoriaUsuario
+    fases: list[str]
+
+
 EstadoDecision = Literal["confirmada", "por evaluar", "pendiente", "descartada"]
 
 
