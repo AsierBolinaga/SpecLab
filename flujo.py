@@ -301,7 +301,10 @@ def generar_tecnico_sesion(llm, api_key: str, k: int) -> None:
     consulta = rag.construir_consulta_tecnica(
         st.session_state.prd,
         [
-            *resumir_decisiones(vigentes),
+            *resumir_decisiones({
+                tema: decision for tema, decision in vigentes.items()
+                if decision["estado"] != "descartada"
+            }),
             *st.session_state.preferencias_tecnicas,
         ],
     )
@@ -309,7 +312,7 @@ def generar_tecnico_sesion(llm, api_key: str, k: int) -> None:
     etapa = "preparación del índice"
     try:
         with st.spinner(
-            "Comprobando el índice técnico. Si falta, se preparará con Google "
+            "Comprobando el índice técnico. Si falta o está desactualizado, se reconstruirá con Google "
             "y puede consumir cuota..."
         ):
             indexador.asegurar_indice(api_key.strip())

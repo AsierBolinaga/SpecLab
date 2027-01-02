@@ -53,7 +53,67 @@ def archivos_historia(historia=None):
     return spec, texto, plan_texto
 
 
+def zip_plan_con_motivo_anterior(motivo="No aplica"):
+    spec, texto_spec, _ = archivos_historia()
+    anterior = plan().model_copy(update={"motivo_sin_fuentes": motivo})
+    texto_plan = exportar_plan(
+        anterior, PROYECTO, prd_ejemplo(), tecnico_ejemplo(), spec, [], fragmentos(),
+    )
+    prd, tecnico = archivos()
+    salida = BytesIO()
+    with ZipFile(salida, "w") as paquete:
+        paquete.writestr("prd.md", prd)
+        paquete.writestr("documento técnico.md", tecnico)
+        paquete.writestr("001_visualizar_el_contador_spec.md", texto_spec)
+        paquete.writestr("001_visualizar_el_contador_plan.md", texto_plan)
+    return salida.getvalue()
+
+
 class PlanTests(unittest.TestCase):
+    def test_plan_anterior_con_fuentes_y_motivo_exige_confirmar_migracion(self):
+        paquete = zip_plan_con_motivo_anterior("No aplica")
+        with self.assertRaisesRegex(ErrorCarga, "confirm"):
+            cargar_proyecto_zip(paquete)
+        recuperado = cargar_proyecto_zip(paquete, permitir_migracion=True)
+        self.assertEqual(recuperado.planes["HU-01"].documento.motivo_sin_fuentes, "")
+        self.assertEqual(recuperado.migraciones_planes[0].motivo_original, "No aplica")
+        with ZipFile(BytesIO(paquete)) as archivo:
+            spec = archivo.read("001_visualizar_el_contador_spec.md").decode("utf-8")
+            texto = archivo.read("001_visualizar_el_contador_plan.md").decode("utf-8")
+        importado = cargar_proyecto(*archivos(), [spec], [texto], permitir_migracion=True)
+        self.assertEqual(importado.migraciones_planes[0].historia, "HU-01")
+        for invalido, patron in (
+            (texto.replace('"source": "web-bluetooth.md"', '"source": "inventada.md"'),
+             "fuente no recuperada"),
+            (texto.replace("Implementar la visualización", "Modificado", 1), "parece editado"),
+        ):
+            with self.subTest(patron=patron), self.assertRaisesRegex(ErrorCarga, patron):
+                cargar_proyecto(*archivos(), [spec], [invalido], permitir_migracion=True)
+        cambiado = especificacion().model_copy(update={"alcance": "Otro alcance"})
+        spec_cambiada = exportar_especificacion(
+            cambiado, PROYECTO, prd_ejemplo(), tecnico_ejemplo(), [],
+        )
+        with self.assertRaisesRegex(ErrorCarga, "otra revisión de la especificación"):
+            cargar_proyecto(*archivos(), [spec_cambiada], [texto], permitir_migracion=True)
+
+        historia = prd_ejemplo().historias_usuario[1]
+        otra_spec = especificacion(historia)
+        otro_texto_spec = exportar_especificacion(
+            otra_spec, PROYECTO, prd_ejemplo(), tecnico_ejemplo(), [],
+        )
+        otro_plan = plan(historia).model_copy(update={"motivo_sin_fuentes": "Revisar"})
+        otro_texto_plan = exportar_plan(
+            otro_plan, PROYECTO, prd_ejemplo(), tecnico_ejemplo(), otra_spec, [], fragmentos(),
+        )
+        cargado = cargar_proyecto(
+            *archivos(), [spec, otro_texto_spec], [texto, otro_texto_plan],
+            permitir_migracion=True,
+        )
+        self.assertEqual(
+            [(m.historia, m.motivo_original) for m in cargado.migraciones_planes],
+            [("HU-01", "No aplica"), ("HU-03", "Revisar")],
+        )
+
     def test_tecnico_anterior_conserva_huella_y_compatibilidad_con_especificacion(self):
         import hashlib
         import json
@@ -230,6 +290,44 @@ class SesionPlanTests(unittest.TestCase):
         app.session_state["api_key"] = "test-key-not-real"
         app.run()
         return app, spec
+
+    def test_importacion_antigua_exige_confirmacion_y_la_reinicia_al_cambiar_archivo(self):
+        app = AppTest.from_file(str(RUTA_APP), default_timeout=90).run()
+        app.session_state["prd"] = prd_ejemplo()
+        original = app.session_state["proyecto_id"]
+        app.run()
+        app.radio[0].set_value("ZIP").run()
+        primero = zip_plan_con_motivo_anterior()
+        app.file_uploader(key="subida_zip").set_value(("anterior.zip", primero, "application/zip")).run()
+        app.checkbox(key="confirmar_reemplazo").check().run()
+        boton(app, "Cargar proyecto").click().run()
+        self.assertEqual(app.session_state["proyecto_id"], original)
+        self.assertTrue(boton(app, "Cargar proyecto").disabled)
+        self.assertTrue(any("elimina ese motivo" in w.value for w in app.warning))
+        self.assertTrue(any("No aplica" in t.value for t in app.text))
+        app.checkbox(key="confirmar_migracion_planes").check().run()
+        segundo = zip_plan_con_motivo_anterior("Otro motivo")
+        app.file_uploader(key="subida_zip").set_value(("otro.zip", segundo, "application/zip")).run()
+        self.assertFalse(app.session_state["confirmar_migracion_planes"])
+        self.assertFalse(app.session_state["confirmar_reemplazo"])
+        app.checkbox(key="confirmar_reemplazo").check().run()
+        boton(app, "Cargar proyecto").click().run()
+        self.assertEqual(app.session_state["proyecto_id"], original)
+        self.assertTrue(any("Otro motivo" in t.value for t in app.text))
+        app.checkbox(key="confirmar_migracion_planes").check().run()
+        boton(app, "Cargar proyecto").click().run()
+        self.assertEqual(app.session_state["proyecto_id"], PROYECTO)
+        datos = app.session_state["planes"]["HU-01"]
+        self.assertEqual(datos["documento"].motivo_sin_fuentes, "")
+        self.assertEqual(datos["documento"].fuentes[0].fuente, "web-bluetooth.md")
+        self.assertIn("tras tu confirmación", app.session_state["mensaje_exito"])
+        paquete = exportar_proyecto_zip(
+            app.session_state["prd_archivo"], app.session_state["documento_tecnico_archivo"],
+            {"HU-01": app.session_state["especificaciones"]["HU-01"]["archivo"]},
+            planes={"HU-01": datos["archivo"]},
+        )
+        self.assertFalse(cargar_proyecto_zip(paquete).migraciones_planes)
+        self.assertFalse(app.exception, app.exception)
 
     def test_aviso_tecnico_sin_fuentes_al_importar(self):
         tecnico = tecnico_ejemplo().model_copy(update={

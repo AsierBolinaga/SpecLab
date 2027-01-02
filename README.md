@@ -22,7 +22,7 @@ La aplicación está disponible en [ab-speclab.streamlit.app](https://ab-speclab
 3. Pulsa **Generar PRD** cuando esté disponible.
 4. Si necesitas corregirlo, pulsa **Modificar PRD**, explica el cambio en el chat y vuelve a generar el PRD. La versión anterior permanece disponible hasta que se genere otra válida. **Cancelar edición del PRD** descarta los turnos de esa edición y recupera el estado previo.
 5. Añade las preferencias técnicas en la conversación. Revisa **Decisiones técnicas vigentes** y corrige en el chat las interpretaciones que lo necesiten.
-6. Pulsa **Generar documento técnico**. Si falta el índice, se preparará automáticamente: la creación de embeddings puede tardar y consumir cuota de Google. Revisa las fuentes y despliega las secciones que quieras consultar. Si el modelo no cita ninguna fuente, se muestra una advertencia con el motivo indicado por el modelo, también en el Markdown. Los botones de descarga están antes de las previsualizaciones.
+6. Pulsa **Generar documento técnico**. Si falta el índice o está desactualizado, se preparará automáticamente: la creación de embeddings puede tardar y consumir cuota de Google. Revisa las fuentes y despliega las secciones que quieras consultar. Si el modelo no cita ninguna fuente, se muestra una advertencia con el motivo indicado por el modelo, también en el Markdown. Los botones de descarga están antes de las previsualizaciones.
 7. Para exportar las historias, pulsa **Generar CSV de historias** y después descarga el archivo desde el panel de resultados.
 8. Con el PRD y el documento técnico vigentes, elige una historia: se abrirá automáticamente su entrevista. Responde a las preguntas del chat, incluidos los casos límite, y pulsa **Generar especificación**. Si no se concretan casos límite, el documento los indica como pendientes y la aplicación muestra una advertencia.
 9. Para trabajar con otra historia, selecciónala. Cada historia conserva su propia entrevista y su última especificación válida durante la sesión. Para revisar el documento técnico, usa **Volver a definición técnica**; para regresar a la historia seleccionada, pulsa **Preparar especificación**.
@@ -51,6 +51,8 @@ No necesitas la API key para cargar los documentos ni para elegir una historia.
 
 Solo se pueden cargar Markdown compatibles descargados de SpecLab y sin editar: cada archivo incluye, al final, un comentario con los datos necesarios para reconstruirlo. Si se rechaza una carga, se indica el motivo y la sesión actual no cambia. Se recuperan los documentos, las decisiones técnicas y las fuentes usadas. Las especificaciones y los planes incluyen los mensajes válidos de sus entrevistas hasta la generación: tenlo en cuenta antes de compartirlos. No se recuperan las conversaciones de producto y técnica.
 
+Algunos planes anteriores incluyen fuentes y, a la vez, un motivo de ausencia de fuentes. En ese caso, revisa los planes y motivos mostrados y confirma su migración para cargarlos. La copia importada conserva las citas y elimina el motivo contradictorio; los archivos originales no se modifican. Si cambias los archivos o el formato, tendrás que confirmar de nuevo.
+
 El nombre se guarda en el PRD y se recupera al importar el proyecto. Los archivos y ZIP anteriores siguen siendo compatibles: si no contienen un nombre, asígnaselo en configuración antes de descargar. Puedes cambiarlo sin regenerar los documentos; el nombre del ZIP se actualizará.
 
 Si una entrevista continúa o cambian los documentos de partida, la aplicación avisa de que la especificación necesita revisión y conserva la última versión válida para descargar. La comprobación de estructura no sustituye la revisión de los requisitos y las cuestiones pendientes.
@@ -77,7 +79,7 @@ Para ejecutar las pruebas locales, instala `requirements-dev.txt` en lugar de `r
 
 ## Propuesta técnica
 
-Al generar la propuesta técnica o el plan de una historia, SpecLab consulta las fichas de referencia y muestra las fuentes utilizadas. Si todavía no hay un índice preparado, la aplicación lo crea automáticamente; esta operación puede tardar y consumir cuota de Google. Si cambias las fichas y quieres reflejarlo en el índice existente, reconstrúyelo con `python indexador.py`.
+Al generar la propuesta técnica o el plan de una historia, SpecLab consulta las fichas de referencia y muestra las fuentes utilizadas. Si el índice falta, es anterior al mecanismo de huellas o cambian las fichas o la configuración de indexación, la aplicación lo reconstruye automáticamente; esta operación puede tardar y consumir cuota de Google. Si falla la reconstrucción, se informa del error y no se utiliza el índice desactualizado para esa generación. También puedes reconstruirlo manualmente con `python indexador.py`.
 
 El corpus incluye fichas sobre ESP32 y BLE, placas de evaluación, firmware, aplicaciones y videojuegos, además de las tecnologías web y de backend. La [guía de esquemas](documentacion/Esquemas_SpecLab.md) complementa las fichas de placas y no se indexa. La búsqueda intenta seleccionar los fragmentos pertinentes, pero puede recuperar otros menos útiles; revisa siempre las fuentes y confirma la placa y su revisión antes de fijar conexiones.
 

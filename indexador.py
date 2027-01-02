@@ -1,4 +1,6 @@
 """Carga, fragmenta e indexa el corpus Markdown en ChromaDB."""
+import hashlib
+import json
 import os
 from getpass import getpass
 from pathlib import Path
@@ -24,6 +26,8 @@ from config import (
 COLECCION_TEMPORAL = f"{COLLECTION_NAME}_staging"
 COLECCION_ANTERIOR = f"{COLLECTION_NAME}_backup"
 _bloqueo_indexacion = RLock()
+_VERSION_INDICE = 1
+_CLAVE_HUELLA = "speclab_huella"
 
 
 def _obtener_api_key(api_key: str | None = None) -> str:
@@ -36,13 +40,7 @@ def _obtener_api_key(api_key: str | None = None) -> str:
     return api_key
 
 
-def cargar_y_fragmentar_corpus(
-    corpus_path: Path | None = None,
-) -> list[Document]:
-    """Carga los Markdown y devuelve fragmentos con metadatos de procedencia."""
-    if corpus_path is None:
-        corpus_path = CORPUS_PATH
-
+def _archivos_corpus(corpus_path: Path) -> list[Path]:
     archivos = sorted(
         archivo
         for archivo in corpus_path.rglob("*")
@@ -50,9 +48,37 @@ def cargar_y_fragmentar_corpus(
     )
     if not archivos:
         raise ValueError(f"No hay documentos Markdown en {corpus_path}")
+    return archivos
+
+
+def _huella_corpus(corpus_path: Path) -> str:
+    configuracion = json.dumps({
+        "version": _VERSION_INDICE,
+        "chunk_size": CHUNK_SIZE,
+        "chunk_overlap": CHUNK_OVERLAP,
+        "embedding_model": EMBEDDING_MODEL,
+    }, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    huella = hashlib.sha256()
+    huella.update(configuracion)
+    for archivo in _archivos_corpus(corpus_path):
+        ruta = archivo.relative_to(corpus_path).as_posix().encode("utf-8")
+        contenido = archivo.read_bytes()
+        huella.update(len(ruta).to_bytes(8, "big"))
+        huella.update(ruta)
+        huella.update(len(contenido).to_bytes(8, "big"))
+        huella.update(contenido)
+    return huella.hexdigest()
+
+
+def cargar_y_fragmentar_corpus(
+    corpus_path: Path | None = None,
+) -> list[Document]:
+    """Carga los Markdown y devuelve fragmentos con metadatos de procedencia."""
+    if corpus_path is None:
+        corpus_path = CORPUS_PATH
 
     documentos: list[Document] = []
-    for archivo in archivos:
+    for archivo in _archivos_corpus(corpus_path):
         ruta_relativa = archivo.relative_to(corpus_path).as_posix()
         for documento in TextLoader(
             str(archivo),
@@ -92,17 +118,17 @@ def indexar(api_key: str | None = None) -> int:
 
 
 def asegurar_indice(api_key: str) -> bool:
-    """Prepara el índice si falta; devuelve True si se ha construido."""
+    """Reconstruye el índice si falta o no corresponde al corpus y configuración."""
     with _bloqueo_indexacion:
+        huella = _huella_corpus(CORPUS_PATH)
         if CHROMA_DB_PATH.exists():
             cliente = chromadb.PersistentClient(path=str(CHROMA_DB_PATH))
             try:
                 nombres = {coleccion.name for coleccion in cliente.list_collections()}
-                if (
-                    COLLECTION_NAME in nombres
-                    and cliente.get_collection(name=COLLECTION_NAME).count() > 0
-                ):
-                    return False
+                if COLLECTION_NAME in nombres:
+                    coleccion = cliente.get_collection(name=COLLECTION_NAME)
+                    if coleccion.count() > 0 and (coleccion.metadata or {}).get(_CLAVE_HUELLA) == huella:
+                        return False
             finally:
                 cliente.close()
         indexar(api_key)
@@ -111,6 +137,7 @@ def asegurar_indice(api_key: str) -> bool:
 
 def _indexar(api_key: str | None = None) -> int:
     clave = _obtener_api_key(api_key)
+    huella = _huella_corpus(CORPUS_PATH)
     fragmentos = cargar_y_fragmentar_corpus(CORPUS_PATH)
     embeddings = GoogleGenerativeAIEmbeddings(
         model=EMBEDDING_MODEL,
@@ -156,6 +183,12 @@ def _indexar(api_key: str | None = None) -> int:
                 "La comprobación de ChromaDB no coincide: "
                 f"esperados {len(fragmentos)}, almacenados {cantidad_indexada}."
             )
+
+        if _huella_corpus(CORPUS_PATH) != huella:
+            raise RuntimeError("El corpus o la configuración cambiaron durante la indexación.")
+        cliente.get_collection(name=COLECCION_TEMPORAL).modify(
+            metadata={_CLAVE_HUELLA: huella}
+        )
 
         nombres_colecciones = {
             coleccion.name for coleccion in cliente.list_collections()

@@ -14,7 +14,7 @@ from typing import Literal
 import zipfile
 import zlib
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError
 
 from esquemas import DecisionesPlan, DocumentoTecnico, Especificacion, EstadoDecision, Plan, PRD, normalizar_tema
 from exportadores import (
@@ -116,6 +116,7 @@ class _DatosPlan(_Cabecera):
     mensajes: list[MensajeEspecificacion]
     fuentes_recuperadas: list[FuenteGuardada]
     decisiones_rag: DecisionesPlan | None = None
+    _motivo_migrado: str | None = PrivateAttr(default=None)
 
 
 @dataclass
@@ -141,6 +142,12 @@ class PlanCargado:
     decisiones_rag: DecisionesPlan | None = None
 
 
+@dataclass(frozen=True)
+class MigracionPlan:
+    historia: str
+    motivo_original: str
+
+
 @dataclass
 class ProyectoCargado:
     proyecto_id: str
@@ -151,6 +158,7 @@ class ProyectoCargado:
     historias_csv: str | None = None
     nombre_proyecto: str | None = None
     planes: dict[str, PlanCargado] = field(default_factory=dict)
+    migraciones_planes: list[MigracionPlan] = field(default_factory=list)
 
 
 def _huella_modelo(modelo: BaseModel, *, excluir: set[str] | None = None) -> str:
@@ -383,15 +391,25 @@ def leer_especificacion(texto: str) -> _DatosEspecificacion:
     return datos
 
 
-def leer_plan(texto: str) -> _DatosPlan:
+def leer_plan(texto: str, *, permitir_migracion: bool = False) -> _DatosPlan:
     visible, datos = _leer(texto, "plan", _DatosPlan)
+    _comprobar_texto(visible, plan_a_markdown(datos.plan))
+    motivo = datos.plan.motivo_sin_fuentes if datos.plan.fuentes and datos.plan.motivo_sin_fuentes.strip() else None
+    candidato = datos.plan.model_copy(update={"motivo_sin_fuentes": ""}) if motivo else datos.plan
     try:
-        validar_plan(datos.plan, datos.plan.historia, [f.source for f in datos.fuentes_recuperadas])
+        validar_plan(candidato, candidato.historia, [f.source for f in datos.fuentes_recuperadas])
     except ErrorDocumento as error:
         raise ErrorCarga(f"el plan no es válido: {error}") from None
     if any(not mensaje.contenido.strip() for mensaje in datos.mensajes):
         raise ErrorCarga("la entrevista contiene un mensaje vacío.")
-    _comprobar_texto(visible, plan_a_markdown(datos.plan))
+    if motivo:
+        if not permitir_migracion:
+            raise ErrorCarga(
+                "contiene fuentes y un motivo de ausencia de fuentes; "
+                "requiere confirmación para migrar el plan."
+            )
+        datos.plan = candidato
+        datos._motivo_migrado = motivo
     return datos
 
 
@@ -407,6 +425,8 @@ def cargar_proyecto(
     texto_tecnico: str | None = None,
     textos_especificaciones: list[str] | None = None,
     textos_planes: list[str] | None = None,
+    *,
+    permitir_migracion: bool = False,
 ) -> ProyectoCargado:
     """Valida todos los archivos antes de devolver nada; no modifica la sesión."""
     prd = _con_nombre("PRD", leer_prd, texto_prd)
@@ -472,7 +492,9 @@ def cargar_proyecto(
         )
     for indice, texto_plan in enumerate(textos_planes or [], start=1):
         nombre = f"Plan {indice}"
-        plan = _con_nombre(nombre, leer_plan, texto_plan)
+        plan = _con_nombre(
+            nombre, lambda texto: leer_plan(texto, permitir_migracion=permitir_migracion), texto_plan
+        )
         if plan.proyecto != prd.proyecto:
             raise ErrorCarga(f"{nombre}: pertenece a otro proyecto.")
         if plan.prd_revision != huella_prd(prd.prd):
@@ -495,6 +517,8 @@ def cargar_proyecto(
             fuentes_recuperadas=[fuente.model_dump() for fuente in plan.fuentes_recuperadas],
             decisiones_rag=plan.decisiones_rag,
         )
+        if plan._motivo_migrado is not None:
+            proyecto.migraciones_planes.append(MigracionPlan(identificador, plan._motivo_migrado))
     return proyecto
 
 
@@ -567,7 +591,7 @@ def _nombre_zip_valido(nombre: str, base: str) -> bool:
     return nombre.endswith(sufijo) and bool(_PATRON_PREFIJO_ZIP.fullmatch(nombre[:-len(sufijo)]))
 
 
-def cargar_proyecto_zip(contenido: bytes) -> ProyectoCargado:
+def cargar_proyecto_zip(contenido: bytes, *, permitir_migracion: bool = False) -> ProyectoCargado:
     """Lee un ZIP de SpecLab en memoria y valida todo antes de devolver el proyecto."""
     if len(contenido) > _LIMITE_ZIP:
         raise ErrorCarga("El ZIP supera el límite de 50 MiB.")
@@ -619,6 +643,7 @@ def cargar_proyecto_zip(contenido: bytes) -> ProyectoCargado:
         archivos[nombre_prd], archivos[nombre_tecnico] if nombre_tecnico is not None else None,
         [archivos[nombre] for nombre in nombres_spec],
         [archivos[nombre] for nombre in nombres_plan],
+        permitir_migracion=permitir_migracion,
     )
 
     def nombre_esperado(base: str) -> set[str]:

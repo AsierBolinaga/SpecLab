@@ -55,6 +55,33 @@ def crear_documento_tecnico(fuente: str = FUENTE) -> DocumentoTecnico:
 
 
 class DocumentoTecnicoTests(unittest.TestCase):
+    def test_busqueda_excluye_descartadas_sin_borrarlas_del_contexto(self) -> None:
+        ruta_app = Path(__file__).resolve().parents[1] / "app.py"
+        app = AppTest.from_file(str(ruta_app), default_timeout=120).run()
+        app.session_state["api_key"] = "test-key-not-real"
+        app.session_state["fase"] = "tecnico"
+        app.session_state["prd"] = crear_prd()
+        app.session_state["prd_markdown"] = "# PRD"
+        app.session_state["decisiones_tecnicas"] = {
+            "ios": dict(tema="iOS", estado="confirmada", detalle="Core Bluetooth",
+                        pregunta="¿Plataforma?", respuesta="iOS"),
+            "android": dict(tema="Android", estado="descartada", detalle="Android BLE",
+                            pregunta="¿Android?", respuesta="No"),
+        }
+        app.run()
+        with (
+            patch("indexador.asegurar_indice", return_value=False),
+            patch("rag.recuperar_documentos", return_value=[
+                Document(page_content="iOS", metadata={"source": FUENTE, "chunk_index": 0}),
+            ]) as buscar,
+            patch("cadenas.generar_documento_tecnico", return_value=crear_documento_tecnico()) as generar,
+        ):
+            next(b for b in app.button if b.label == "Generar documento técnico").click().run()
+        self.assertIn("Core Bluetooth", buscar.call_args.args[0])
+        self.assertNotIn("Android", buscar.call_args.args[0])
+        self.assertIn("Android BLE", generar.call_args.args[1])
+        self.assertIn("android", app.session_state["decisiones_tecnicas"])
+
     def test_sin_fuentes_exige_motivo_y_lo_muestra(self) -> None:
         documento = crear_documento_tecnico().model_copy(update={
             "fuentes": [], "motivo_sin_fuentes": "Los fragmentos no son pertinentes.",

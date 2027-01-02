@@ -1,5 +1,7 @@
 """Componentes de importación, resultados y previsualización."""
 
+import hashlib
+
 import streamlit as st
 
 from estado import aplicar_proyecto
@@ -33,6 +35,20 @@ def previsualizar_documento(markdown: str) -> None:
 
 def _desconfirmar_carga() -> None:
     st.session_state.confirmar_reemplazo = False
+    st.session_state.confirmar_migracion_planes = False
+    st.session_state.migracion_planes_pendiente = None
+
+
+def _firma_carga(formato: str, archivos: list) -> str:
+    huella = hashlib.sha256(formato.encode("utf-8"))
+    for archivo in archivos:
+        nombre = archivo.name.encode("utf-8")
+        contenido = archivo.getvalue()
+        huella.update(len(nombre).to_bytes(8, "big"))
+        huella.update(nombre)
+        huella.update(len(contenido).to_bytes(8, "big"))
+        huella.update(contenido)
+    return huella.hexdigest()
 
 
 def mostrar_carga() -> None:
@@ -79,6 +95,29 @@ def mostrar_carga() -> None:
                 "Planes (.md, opcional)", type=["md"], accept_multiple_files=True,
                 key="subida_plan", on_change=_desconfirmar_carga,
             )
+        archivos_actuales = (
+            [archivo_zip] if archivo_zip is not None else []
+        ) if formato_carga == "ZIP" else [
+            archivo for archivo in [archivo_prd, archivo_tecnico, *archivos_especificaciones, *archivos_planes]
+            if archivo is not None
+        ]
+        pendiente = st.session_state.get("migracion_planes_pendiente")
+        if pendiente and pendiente["firma"] != _firma_carga(formato_carga, archivos_actuales):
+            _desconfirmar_carga()
+            pendiente = None
+        confirmar_migracion = False
+        if pendiente:
+            st.warning(
+                "Estos planes citan fuentes y también contienen un motivo de ausencia. "
+                "La migración elimina ese motivo de la copia importada, conserva las citas "
+                "y no modifica los archivos originales. Revisa cada caso antes de aceptar."
+            )
+            for migracion in pendiente["migraciones"]:
+                st.text(f"{migracion.historia}: {migracion.motivo_original}")
+            confirmar_migracion = st.checkbox(
+                "Confirmo la migración de estos planes",
+                key="confirmar_migracion_planes",
+            )
         reemplazar = True
         if hay_trabajo:
             reemplazar = st.checkbox(
@@ -90,20 +129,21 @@ def mostrar_carga() -> None:
         cargar_pulsado = st.button(
             "Cargar proyecto",
             disabled=(archivo_zip is None if formato_carga == "ZIP" else archivo_prd is None)
-            or not reemplazar,
+            or not reemplazar or (bool(pendiente) and not confirmar_migracion),
             use_container_width=True,
         )
     if cargar_pulsado:
         st.session_state.mensaje_exito = None
         try:
             if formato_carga == "ZIP" and archivo_zip is not None:
-                proyecto_cargado = cargar_proyecto_zip(archivo_zip.getvalue())
+                proyecto_cargado = cargar_proyecto_zip(archivo_zip.getvalue(), permitir_migracion=True)
             elif formato_carga == "Markdown" and archivo_prd is not None:
                 proyecto_cargado = cargar_proyecto(
                     _texto_subido(archivo_prd),
                     _texto_subido(archivo_tecnico) if archivo_tecnico is not None else None,
                     [_texto_subido(archivo) for archivo in archivos_especificaciones],
                     [_texto_subido(archivo) for archivo in archivos_planes],
+                    permitir_migracion=True,
                 )
             else:
                 raise ErrorCarga("Selecciona un archivo para cargar el proyecto.")
@@ -112,8 +152,24 @@ def mostrar_carga() -> None:
                 f"No se ha cargado el proyecto. {error} La sesión actual no ha cambiado."
             )
         else:
-            aplicar_proyecto(proyecto_cargado)
-            st.session_state.reiniciar_confirmacion_carga = True
+            migraciones = proyecto_cargado.migraciones_planes
+            firma = _firma_carga(formato_carga, archivos_actuales) if migraciones else None
+            if migraciones and not (
+                pendiente and confirmar_migracion and pendiente["firma"] == firma
+                and pendiente["migraciones"] == migraciones
+            ):
+                st.session_state.error = None
+                st.session_state.migracion_planes_pendiente = {
+                    "firma": firma, "migraciones": migraciones,
+                }
+                st.session_state.confirmar_migracion_planes = False
+            else:
+                aplicar_proyecto(proyecto_cargado)
+                if migraciones:
+                    st.session_state.mensaje_exito += (
+                        f" Se migraron {len(migraciones)} planes tras tu confirmación."
+                    )
+                st.session_state.reiniciar_confirmacion_carga = True
         st.rerun()
 
 

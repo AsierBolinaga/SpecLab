@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from langchain_core.embeddings import Embeddings
+import chromadb
 import indexador
 import rag
 
@@ -35,6 +36,94 @@ class EmbeddingsQueFalla(Embeddings):
 
 
 class IndexadorRagTests(unittest.TestCase):
+    def test_asegurar_reindexa_si_cambia_el_corpus_o_el_indice_es_antiguo(self) -> None:
+        with TemporaryDirectory() as directorio:
+            raiz = Path(directorio)
+            corpus = raiz / "corpus"
+            corpus.mkdir()
+            fichero = corpus / "react.md"
+            fichero.write_text("React original", encoding="utf-8")
+            base = raiz / "db"
+            with (
+                patch.object(indexador, "CORPUS_PATH", corpus),
+                patch.object(indexador, "CHROMA_DB_PATH", base),
+                patch.object(indexador, "GoogleGenerativeAIEmbeddings", return_value=EmbeddingsDeterministas()),
+            ):
+                cliente = chromadb.PersistentClient(path=str(base))
+                try:
+                    anterior = cliente.create_collection(indexador.COLLECTION_NAME)
+                    anterior.add(ids=["viejo"], embeddings=[[1.0, 0.0, 1.0]], documents=["viejo"])
+                finally:
+                    cliente.close()
+                self.assertTrue(indexador.asegurar_indice("clave"))
+                self.assertFalse(indexador.asegurar_indice("clave"))
+                fichero.write_text("React actualizado", encoding="utf-8")
+                self.assertTrue(indexador.asegurar_indice("clave"))
+                nuevo = corpus / "postgresql.md"
+                nuevo.write_text("PostgreSQL", encoding="utf-8")
+                self.assertTrue(indexador.asegurar_indice("clave"))
+                nuevo.unlink()
+                self.assertTrue(indexador.asegurar_indice("clave"))
+                with patch.object(indexador, "CHUNK_OVERLAP", 123):
+                    self.assertTrue(indexador.asegurar_indice("clave"))
+
+    def test_error_al_reindexar_no_acepta_el_indice_antiguo(self) -> None:
+        with TemporaryDirectory() as directorio:
+            raiz = Path(directorio)
+            corpus = raiz / "corpus"
+            corpus.mkdir()
+            fichero = corpus / "react.md"
+            fichero.write_text("React original", encoding="utf-8")
+            base = raiz / "db"
+            with (
+                patch.object(indexador, "CORPUS_PATH", corpus),
+                patch.object(indexador, "CHROMA_DB_PATH", base),
+                patch.object(indexador, "GoogleGenerativeAIEmbeddings", return_value=EmbeddingsDeterministas()),
+            ):
+                indexador.indexar("clave")
+                fichero.write_text("React modificado", encoding="utf-8")
+                with patch.object(indexador, "GoogleGenerativeAIEmbeddings", return_value=EmbeddingsQueFalla()):
+                    with self.assertRaisesRegex(RuntimeError, "fallo simulado"):
+                        indexador.asegurar_indice("clave")
+                cliente = chromadb.PersistentClient(path=str(base))
+                try:
+                    datos = cliente.get_collection(indexador.COLLECTION_NAME).get(include=["documents"])
+                    self.assertEqual(datos["documents"], ["React original"])
+                finally:
+                    cliente.close()
+                self.assertTrue(indexador.asegurar_indice("clave"))
+
+    def test_cambio_durante_indexacion_no_publica_un_indice_incompleto(self) -> None:
+        with TemporaryDirectory() as directorio:
+            raiz = Path(directorio)
+            corpus = raiz / "corpus"
+            corpus.mkdir()
+            fichero = corpus / "react.md"
+            fichero.write_text("React original", encoding="utf-8")
+            base = raiz / "db"
+            with (
+                patch.object(indexador, "CORPUS_PATH", corpus),
+                patch.object(indexador, "CHROMA_DB_PATH", base),
+                patch.object(indexador, "GoogleGenerativeAIEmbeddings", return_value=EmbeddingsDeterministas()),
+            ):
+                indexador.indexar("clave")
+                fichero.write_text("React modificado", encoding="utf-8")
+                class EmbeddingsQueModificaCorpus(EmbeddingsDeterministas):
+                    def embed_documents(self, texts):
+                        fichero.write_text("React cambia durante indexación", encoding="utf-8")
+                        return super().embed_documents(texts)
+
+                with patch.object(indexador, "GoogleGenerativeAIEmbeddings", return_value=EmbeddingsQueModificaCorpus()):
+                    with self.assertRaisesRegex(RuntimeError, "corpus.*cambi"):
+                        indexador.asegurar_indice("clave")
+                cliente = chromadb.PersistentClient(path=str(base))
+                try:
+                    datos = cliente.get_collection(indexador.COLLECTION_NAME).get(include=["documents"])
+                    self.assertEqual(datos["documents"], ["React original"])
+                finally:
+                    cliente.close()
+                self.assertTrue(indexador.asegurar_indice("clave"))
+
     def test_carga_markdown_utf8_con_formato_y_procedencia(self) -> None:
         with TemporaryDirectory() as directorio:
             corpus = Path(directorio)
