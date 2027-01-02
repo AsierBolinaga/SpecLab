@@ -5,12 +5,14 @@ from io import BytesIO
 from unittest.mock import Mock, patch
 from zipfile import ZipFile
 
+import httpx
 from langchain_core.documents import Document
+from langchain_core.exceptions import OutputParserException
 from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.runnables import RunnableLambda
 from streamlit.testing.v1 import AppTest
 
-from cadenas import generar_tareas, responder_conversacion
+from cadenas import RespuestaGeminiVaciaError, generar_tareas, responder_conversacion
 from esquemas import BorradorTareas, ListaTareas
 from exportadores import nombre_archivo_tareas, tareas_a_markdown
 from persistencia import (
@@ -126,6 +128,36 @@ class ModeloTareasTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "proveedor"):
             generar()
         self.assertEqual(len(llamadas), 1)
+
+    def test_respuesta_vacia_o_bloqueada_no_inicia_autocorrecciones(self):
+        respuestas = (
+            AIMessage(content=""),
+            AIMessage(
+                content="",
+                response_metadata={
+                    "prompt_feedback": {"block_reason": "SAFETY"},
+                },
+            ),
+        )
+        for respuesta in respuestas:
+            with self.subTest(metadatos=respuesta.response_metadata):
+                modelo = Mock()
+                llamadas = []
+
+                def responder(entrada):
+                    llamadas.append(entrada)
+                    return {
+                        "raw": respuesta,
+                        "parsed": None,
+                        "parsing_error": OutputParserException("No se pudo analizar."),
+                    }
+
+                modelo.with_structured_output.return_value = RunnableLambda(responder)
+                with self.assertRaisesRegex(RespuestaGeminiVaciaError, "vacía o bloqueada"):
+                    generar_tareas(
+                        especificacion(), "ESPEC", plan(), "PLAN", "TECNICO", [], modelo,
+                    )
+                self.assertEqual(len(llamadas), 1)
 
     def test_acepta_tareas_trazables_y_las_exporta_como_la_plantilla(self):
         tareas = lista()
@@ -333,6 +365,45 @@ class SesionTareasTests(unittest.TestCase):
         self.assertEqual(responder.call_args.args[1][-1].content, pregunta)
         self.assertFalse(boton(app, "Generar tareas").disabled)
         self.assertFalse(app.exception, app.exception)
+
+    def test_error_de_red_en_entrevista_marca_mensaje_fallido(self):
+        for error in (httpx.ReadTimeout("timeout"), httpx.ConnectError("sin conexión")):
+            with self.subTest(error=type(error).__name__):
+                app = self.cargar_con_plan()
+                boton(app, "Preparar tareas").click().run()
+                with patch("cadenas.responder_conversacion", side_effect=error):
+                    with self.assertLogs("speclab", level="ERROR"):
+                        app.chat_input[0].set_value("Continuar").run()
+                mensaje = app.session_state["mensajes"][-1]
+                self.assertTrue(mensaje["fallido"])
+                self.assertTrue(mensaje["pendiente_reenvio"])
+                self.assertTrue(boton(app, "Generar tareas").disabled)
+                self.assertTrue(any(b.label == "Reintentar mensaje" for b in app.button))
+                self.assertFalse(app.exception, app.exception)
+
+    def test_error_de_red_en_generacion_conserva_tareas_vigentes(self):
+        errores = (
+            httpx.ConnectError("sin conexión"),
+            RespuestaGeminiVaciaError("Gemini devolvió una respuesta vacía o bloqueada."),
+        )
+        for error in errores:
+            with self.subTest(error=type(error).__name__):
+                app = self.cargar_con_plan(archivos_tareas()[2])
+                boton(app, "Preparar tareas").click().run()
+                original = app.session_state["tareas"]["HU-01"]["archivo"]
+                with patch("cadenas.generar_tareas", side_effect=error):
+                    with self.assertLogs("speclab", level="ERROR"):
+                        boton(app, "Generar tareas").click().run()
+                self.assertEqual(
+                    app.session_state["tareas"]["HU-01"]["archivo"], original
+                )
+                self.assertIn(
+                    "respuesta vacía o bloqueada"
+                    if isinstance(error, RespuestaGeminiVaciaError)
+                    else "ConnectError",
+                    app.session_state["error"],
+                )
+                self.assertFalse(app.exception, app.exception)
 
     def test_fallo_en_plan_o_tareas_no_bloquea_la_revision_de_la_especificacion(self):
         spec = especificacion()

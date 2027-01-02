@@ -5,6 +5,7 @@ from pathlib import Path
 import traceback
 
 import chromadb.errors
+import httpx
 import streamlit as st
 from langchain_core.exceptions import OutputParserException
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
@@ -295,6 +296,7 @@ def generar_prd_sesion(llm, nombre_valido: bool) -> None:
         GoogleAPIError,
         GoogleContextOverflowError,
         GoogleGenerativeAIError,
+        httpx.RequestError,
         OutputParserException,
         ValidationError,
         ValueError,
@@ -403,6 +405,7 @@ def generar_tecnico_sesion(llm, api_key: str, k: int) -> None:
         GoogleAPIError,
         GoogleContextOverflowError,
         GoogleGenerativeAIError,
+        httpx.RequestError,
         chromadb.errors.ChromaError,
         OSError,
         RuntimeError,
@@ -491,6 +494,7 @@ def generar_especificacion_sesion(llm, historia_activa: PRD.HistoriaUsuario) -> 
         GoogleAPIError,
         GoogleContextOverflowError,
         GoogleGenerativeAIError,
+        httpx.RequestError,
         OutputParserException,
         ValidationError,
         ValueError,
@@ -585,6 +589,7 @@ def generar_plan_sesion(llm, historia_activa: PRD.HistoriaUsuario, api_key: str,
     except (
         ChatGoogleGenerativeAIError, GoogleAPIError, GoogleContextOverflowError,
         GoogleGenerativeAIError, chromadb.errors.ChromaError, OSError, RuntimeError,
+        httpx.RequestError,
         OutputParserException, ValidationError, ValueError,
     ) as error:
         _registrar_error(etapa, error)
@@ -636,10 +641,14 @@ def generar_tareas_sesion(llm, historia_activa: PRD.HistoriaUsuario) -> None:
     except (
         ChatGoogleGenerativeAIError, GoogleAPIError, GoogleContextOverflowError,
         GoogleGenerativeAIError, OutputParserException, ValidationError, ValueError,
-        RuntimeError, OSError,
+        httpx.RequestError, RuntimeError, OSError,
     ) as error:
         _registrar_error("generación de las tareas", error)
-        detalle = str(error) if isinstance(error, ErrorDocumento) else type(error).__name__
+        detalle = (
+            str(error)
+            if isinstance(error, (ErrorDocumento, cadenas.RespuestaGeminiVaciaError))
+            else type(error).__name__
+        )
         intentos = f" tras {len(correcciones)} correcciones automáticas" if correcciones else ""
         st.session_state.error = (
             f"No se pudieron generar y validar las tareas{intentos} ({detalle}). "

@@ -1,3 +1,4 @@
+import httpx
 import streamlit as st
 from langchain_core.exceptions import OutputParserException
 from langchain_google_genai import ChatGoogleGenerativeAI
@@ -87,6 +88,7 @@ if api_key.strip():
         model=modelo,
         google_api_key=api_key.strip(),
         temperature=float(temperatura),
+        max_retries=1,
     )
 else:
     st.sidebar.info("Introduce la API key para habilitar las funciones del modelo.")
@@ -531,6 +533,7 @@ with col_conversacion:
                 GoogleAPIError,
                 GoogleContextOverflowError,
                 GoogleGenerativeAIError,
+                httpx.RequestError,
                 OutputParserException,
                 ValidationError,
                 ValueError,

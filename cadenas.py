@@ -1,7 +1,7 @@
 from collections.abc import Callable
 
 from langchain_core.exceptions import OutputParserException
-from langchain_core.messages import BaseMessage, HumanMessage
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from langchain_google_genai import ChatGoogleGenerativeAI
 from pydantic import ValidationError
 
@@ -29,6 +29,27 @@ from validacion import (
 )
 
 MAX_CORRECCIONES = 2
+
+
+class RespuestaGeminiVaciaError(RuntimeError):
+    """Gemini no proporcionó un borrador que se pueda corregir."""
+
+
+def _respuesta_bloqueada_o_vacia(respuesta: AIMessage) -> bool:
+    metadatos = respuesta.response_metadata
+    feedback = metadatos.get("prompt_feedback", {})
+    motivo_bloqueo = feedback.get("block_reason")
+    nombre_bloqueo = getattr(motivo_bloqueo, "name", motivo_bloqueo)
+    if nombre_bloqueo not in (None, 0, "0", "BLOCKED_REASON_UNSPECIFIED"):
+        return True
+
+    motivo_fin = metadatos.get("finish_reason")
+    nombre_fin = getattr(motivo_fin, "name", motivo_fin)
+    if nombre_fin in {
+        "SAFETY", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII",
+    }:
+        return True
+    return not respuesta.content and not respuesta.tool_calls
 
 
 def responder_conversacion(
@@ -190,7 +211,9 @@ def generar_tareas(
 
     Un resultado inválido vuelve al modelo con sus errores hasta MAX_CORRECCIONES veces.
     """
-    cadena = TAREAS_PROMPT | llm.with_structured_output(BorradorTareas)
+    cadena = TAREAS_PROMPT | llm.with_structured_output(
+        BorradorTareas, include_raw=True
+    )
     entrada = {
         "tecnico": tecnico_markdown, "especificacion": especificacion_markdown,
         "plan": plan_markdown, "historial": historial,
@@ -200,7 +223,17 @@ def generar_tareas(
     while True:
         borrador = None
         try:
-            borrador = BorradorTareas.model_validate(cadena.invoke(entrada))
+            resultado = cadena.invoke(entrada)
+            if isinstance(resultado, dict) and "raw" in resultado:
+                respuesta = resultado["raw"]
+                if _respuesta_bloqueada_o_vacia(respuesta):
+                    raise RespuestaGeminiVaciaError(
+                        "Gemini devolvió una respuesta vacía o bloqueada."
+                    )
+                if resultado["parsing_error"] is not None:
+                    raise resultado["parsing_error"]
+                resultado = resultado["parsed"]
+            borrador = BorradorTareas.model_validate(resultado)
             tareas = ListaTareas(
                 historia=especificacion.historia, fases=plan.fases, **borrador.model_dump()
             )
