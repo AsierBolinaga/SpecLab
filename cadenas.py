@@ -46,10 +46,10 @@ def _respuesta_bloqueada_o_vacia(respuesta: AIMessage) -> bool:
     motivo_fin = metadatos.get("finish_reason")
     nombre_fin = getattr(motivo_fin, "name", motivo_fin)
     if nombre_fin in {
-        "SAFETY", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII",
+        "SAFETY", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "RECITATION",
     }:
         return True
-    return not respuesta.content and not respuesta.tool_calls
+    return not respuesta.text.strip() and not respuesta.tool_calls
 
 
 def responder_conversacion(
@@ -230,9 +230,19 @@ def generar_tareas(
                     raise RespuestaGeminiVaciaError(
                         "Gemini devolvió una respuesta vacía o bloqueada."
                     )
+                motivo = respuesta.response_metadata.get("finish_reason")
+                if getattr(motivo, "name", motivo) == "MAX_TOKENS":
+                    raise ErrorDocumento(
+                        "La salida se cortó por el límite de tokens. "
+                        "Devuelve una lista completa y más breve."
+                    )
                 if resultado["parsing_error"] is not None:
                     raise resultado["parsing_error"]
-                resultado = resultado["parsed"]
+                # LangChain puede cerrar un JSON truncado. Valida también el texto original.
+                if respuesta.tool_calls:
+                    resultado = resultado["parsed"]
+                else:
+                    resultado = BorradorTareas.model_validate_json(respuesta.text)
             borrador = BorradorTareas.model_validate(resultado)
             tareas = ListaTareas(
                 historia=especificacion.historia, fases=plan.fases, **borrador.model_dump()
