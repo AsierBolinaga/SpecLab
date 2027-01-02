@@ -9,17 +9,24 @@ salida estructurada se ejecutan sin sustituir sus funciones de validación.
 
 import json
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from google.genai import types
+from langchain_core.messages import AIMessage
+from langchain_core.runnables import RunnableLambda
 from langchain_google_genai import ChatGoogleGenerativeAI
 
 import test_fase4 as fase4
-from cadenas import RespuestaGeminiVaciaError, generar_tareas
+from cadenas import (
+    RespuestaGeminiVaciaError, generar_documento_tecnico, generar_especificacion,
+    generar_plan, generar_prd, generar_tareas, extraer_decisiones_plan,
+    responder_conversacion,
+)
 from config import MODELOS
-from test_fase1 import boton
+from test_fase1 import boton, prd_ejemplo
 from test_fase2 import especificacion
 from test_fase3 import plan
+from validacion import ErrorDocumento
 
 
 def respuesta(texto, fin="STOP", *, interno=False):
@@ -73,6 +80,55 @@ class RespuestasGeminiTareasTests(unittest.TestCase):
         self.assertEqual(llamada.call_count, 2)
         self.assertEqual(documento, fase4.lista())
 
+    def modelo_truncado(self):
+        incompleta = AIMessage(
+            content='{"parcial":',
+            response_metadata={"finish_reason": "MAX_TOKENS"},
+        )
+        modelo = Mock()
+        modelo.with_structured_output.return_value = RunnableLambda(
+            lambda _: {
+                "raw": incompleta,
+                "parsed": None,
+                "parsing_error": None,
+            }
+        )
+        return modelo
+
+    def test_todas_las_salidas_estructuradas_rechazan_max_tokens(self):
+        historia = prd_ejemplo().historias_usuario[0]
+        spec = especificacion()
+        casos = (
+            ("PRD", lambda llm: generar_prd([], llm)),
+            ("documento técnico", lambda llm: generar_documento_tecnico(
+                "PRD", "Preferencias", "Contexto", [], llm,
+            )),
+            ("decisiones para RAG", lambda llm: extraer_decisiones_plan(
+                "Técnico", "Especificación", [], llm,
+            )),
+            ("especificación", lambda llm: generar_especificacion(
+                "PRD", "Técnico", historia, [], llm,
+            )),
+            ("plan", lambda llm: generar_plan(
+                "PRD", "Técnico", spec, "Spec", [], "Contexto", [], llm,
+            )),
+            ("decisiones técnicas", lambda llm: responder_conversacion(
+                "Definir tecnología", [], "tecnico", llm,
+            )),
+        )
+        for nombre, generar in casos:
+            with self.subTest(salida=nombre):
+                with self.assertRaisesRegex(ErrorDocumento, "agotó el límite de tokens"):
+                    generar(self.modelo_truncado())
+
+    def test_respuesta_conversacional_truncada_se_rechaza(self):
+        modelo = RunnableLambda(lambda _: AIMessage(
+            content="La decisión es BLE o",
+            response_metadata={"finish_reason": "MAX_TOKENS"},
+        ))
+        with self.assertRaisesRegex(ErrorDocumento, "agotó el límite de tokens"):
+            responder_conversacion("¿Qué enlace?", [], "producto", modelo)
+
     def test_json_incompleto_con_stop_necesita_correccion(self):
         self.comprobar_correccion(respuesta(borrador_cortado()))
 
@@ -89,7 +145,7 @@ class RespuestasGeminiTareasTests(unittest.TestCase):
             boton(app, "Generar tareas").click().run()
         self.assertFalse(app.exception)
         self.assertEqual(llamada.call_count, 3)
-        self.assertTrue(app.session_state["error"])
+        self.assertIn("agotó el límite de tokens", app.session_state["error"])
         self.assertEqual(app.session_state["tareas"]["HU-01"]["archivo"], anterior)
 
 

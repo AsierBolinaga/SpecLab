@@ -245,7 +245,9 @@ class EspecificacionTests(unittest.TestCase):
             anterior="VERSIÓN ANTERIOR",
         )
         self.assertEqual(resultado.historia, historia)
-        llm.with_structured_output.assert_called_once_with(BorradorEspecificacion)
+        llm.with_structured_output.assert_called_once_with(
+            BorradorEspecificacion, include_raw=True
+        )
         contexto = "\n".join(str(m.content) for m in llamadas[0])
         for texto in ("PRD DE PRUEBA", "TÉCNICO DE PRUEBA",
                       historia.enunciado, "Aclaración de la historia", "VERSIÓN ANTERIOR"):

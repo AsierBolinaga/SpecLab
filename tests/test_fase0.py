@@ -230,7 +230,7 @@ class EntrevistaTests(unittest.TestCase):
             "La primera", [], "tecnico", llm,
             prd_markdown="PRD del contador", decisiones="Tiempo pendiente",
         )
-        llm.with_structured_output.assert_called_once_with(TurnoTecnico)
+        llm.with_structured_output.assert_called_once_with(TurnoTecnico, include_raw=True)
         self.assertEqual(len(entradas), 1)
         self.assertIn("PRD del contador", entradas[0])
         self.assertIn("Tiempo pendiente", entradas[0])

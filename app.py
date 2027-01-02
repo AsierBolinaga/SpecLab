@@ -25,6 +25,7 @@ from flujo import (
 )
 from interfaz import mostrar_carga, mostrar_resultados
 from persistencia import huella_prd
+from validacion import ErrorDocumento
 
 st.set_page_config(page_title="SpecLab", page_icon="🧭", layout="wide")
 st.title("SpecLab")
@@ -543,8 +544,9 @@ with col_conversacion:
                 entrada["fallido"] = True
                 entrada["pendiente_reenvio"] = True
                 _registrar_error(f"conversación de {fase}", error)
+                detalle = str(error) if isinstance(error, ErrorDocumento) else type(error).__name__
                 st.session_state.error = (
-                    f"Gemini no pudo responder ({type(error).__name__}). "
+                    f"Gemini no pudo responder ({detalle}). "
                     "Las decisiones vigentes se conservan. Reintenta o descarta el mensaje."
                 )
             else:

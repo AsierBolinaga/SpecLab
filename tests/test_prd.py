@@ -60,7 +60,7 @@ class PRDTests(unittest.TestCase):
         resultado = generar_prd([HumanMessage(content="Idea del producto")], modelo)
 
         self.assertEqual(resultado, esperado)
-        modelo.with_structured_output.assert_called_once_with(PRD)
+        modelo.with_structured_output.assert_called_once_with(PRD, include_raw=True)
 
     def test_exporta_los_bloques_y_criterios_a_markdown(self) -> None:
         markdown = prd_a_markdown(crear_prd())

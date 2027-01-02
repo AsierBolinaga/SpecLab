@@ -159,7 +159,9 @@ class DocumentoTecnicoTests(unittest.TestCase):
         )
 
         self.assertEqual(resultado, esperado)
-        modelo.with_structured_output.assert_called_once_with(DocumentoTecnico)
+        modelo.with_structured_output.assert_called_once_with(
+            DocumentoTecnico, include_raw=True
+        )
 
     def test_exporta_secciones_tecnicas_y_fuentes_a_markdown(self) -> None:
         markdown = documento_tecnico_a_markdown(crear_documento_tecnico())
